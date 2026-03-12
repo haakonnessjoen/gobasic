@@ -6,7 +6,6 @@ import (
 	"strconv"
 )
 
-// result holds the parsed program, set by the parser.
 var result *Program
 %}
 
@@ -21,8 +20,18 @@ var result *Program
 }
 
 %token <num> NUMBER
-%token <str> STRING
-%token PRINT GOTO NEWLINE ILLEGAL IDENT
+%token <str> STRING IDENT
+%token PRINT GOTO NEWLINE ILLEGAL
+%token LTEQ GTEQ NOTEQ
+%token AND OR NOT
+
+%left OR
+%left AND
+%right NOT
+%left '=' '<' '>' LTEQ GTEQ NOTEQ
+%left '+' '-'
+%left '*' '/'
+%right UMINUS
 
 %type <program> program
 %type <lines>   lines
@@ -81,19 +90,82 @@ statement:
 	;
 
 expression:
-	STRING
+	expression '+' expression
 	{
-		$$ = &StringLiteral{Value: $1}
+		$$ = &BinaryExpression{Left: $1, Operator: "+", Right: $3}
+	}
+	| expression '-' expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "-", Right: $3}
+	}
+	| expression '*' expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "*", Right: $3}
+	}
+	| expression '/' expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "/", Right: $3}
+	}
+	| expression '=' expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "=", Right: $3}
+	}
+	| expression '<' expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "<", Right: $3}
+	}
+	| expression '>' expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: ">", Right: $3}
+	}
+	| expression LTEQ expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "<=", Right: $3}
+	}
+	| expression GTEQ expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: ">=", Right: $3}
+	}
+	| expression NOTEQ expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "<>", Right: $3}
+	}
+	| expression AND expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "AND", Right: $3}
+	}
+	| expression OR expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "OR", Right: $3}
+	}
+	| NOT expression
+	{
+		$$ = &UnaryExpression{Operator: "NOT", Operand: $2}
+	}
+	| '-' expression %prec UMINUS
+	{
+		$$ = &UnaryExpression{Operator: "-", Operand: $2}
+	}
+	| '(' expression ')'
+	{
+		$$ = $2
 	}
 	| NUMBER
 	{
 		$$ = &NumberLiteral{Value: $1}
 	}
+	| STRING
+	{
+		$$ = &StringLiteral{Value: $1}
+	}
+	| IDENT
+	{
+		$$ = &VariableExpression{Name: $1}
+	}
 	;
 
 %%
 
-// TokenTypes maps token names to goyacc-generated constants.
 var TokenTypes = map[string]int{
 	"NUMBER":  NUMBER,
 	"STRING":  STRING,
@@ -102,9 +174,14 @@ var TokenTypes = map[string]int{
 	"NEWLINE": NEWLINE,
 	"ILLEGAL": ILLEGAL,
 	"IDENT":   IDENT,
+	"LTEQ":   LTEQ,
+	"GTEQ":   GTEQ,
+	"NOTEQ":  NOTEQ,
+	"AND":    AND,
+	"OR":     OR,
+	"NOT":    NOT,
 }
 
-// basicLex adapts our Lexer to the goyacc yyLexer interface.
 type basicLex struct {
 	lexer *lexer.Lexer
 }
@@ -122,6 +199,8 @@ func (b *basicLex) Lex(lval *basicSymType) int {
 		lval.num = val
 	case STRING:
 		lval.str = lit
+	case IDENT:
+		lval.str = lit
 	}
 
 	return tok
@@ -131,7 +210,6 @@ func (b *basicLex) Error(s string) {
 	b.lexer.Error(s)
 }
 
-// Parse takes BASIC source code and returns the AST.
 func Parse(input string) (*Program, []string) {
 	l := lexer.New(input)
 	result = nil

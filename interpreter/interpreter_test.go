@@ -72,6 +72,35 @@ func TestLineOrder(t *testing.T) {
 	}
 }
 
+func TestArithmetic(t *testing.T) {
+	tests := []struct {
+		source string
+		want   string
+	}{
+		{"10 PRINT 2 + 3\n", "5\n"},
+		{"10 PRINT 10 - 4\n", "6\n"},
+		{"10 PRINT 3 * 7\n", "21\n"},
+		{"10 PRINT 15 / 3\n", "5\n"},
+		{"10 PRINT 2 + 3 * 4\n", "14\n"},
+		{"10 PRINT (2 + 3) * 4\n", "20\n"},
+		{"10 PRINT -5 + 10\n", "5\n"},
+		{"10 PRINT 10 / 3\n", "3.3333333333333335\n"},
+	}
+	for _, tt := range tests {
+		out := runProgram(t, tt.source, 100)
+		if out != tt.want {
+			t.Errorf("source %q: got %q, want %q", tt.source, out, tt.want)
+		}
+	}
+}
+
+func TestStringConcat(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"Hello\" + \" \" + \"world\"\n", 100)
+	if out != "Hello world\n" {
+		t.Errorf("got %q, want %q", out, "Hello world\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {

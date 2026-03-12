@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"sort"
-	"strconv"
 
 	"gobasic/parser"
 )
@@ -16,6 +15,7 @@ type Interpreter struct {
 	order   []int
 	pc      int
 	output  io.Writer
+	vars    map[string]Value
 }
 
 func New(program *parser.Program) *Interpreter {
@@ -23,6 +23,7 @@ func New(program *parser.Program) *Interpreter {
 		program: program,
 		lines:   make(map[int]*parser.Line),
 		output:  os.Stdout,
+		vars:    make(map[string]Value),
 	}
 
 	for _, line := range program.Lines {
@@ -82,7 +83,7 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		if err != nil {
 			return false, fmt.Errorf("line %d: %w", lineNum, err)
 		}
-		fmt.Fprintln(interp.output, val)
+		fmt.Fprintln(interp.output, val.String())
 		return false, nil
 
 	case *parser.GotoStatement:
@@ -98,18 +99,130 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 	}
 }
 
-func (interp *Interpreter) evalExpression(expr parser.Expression) (string, error) {
+func (interp *Interpreter) evalExpression(expr parser.Expression) (Value, error) {
 	switch e := expr.(type) {
 	case *parser.StringLiteral:
-		return e.Value, nil
+		return StrValue(e.Value), nil
 	case *parser.NumberLiteral:
-		if e.Value == float64(int(e.Value)) {
-			return strconv.Itoa(int(e.Value)), nil
+		return NumValue(e.Value), nil
+	case *parser.VariableExpression:
+		if val, ok := interp.vars[e.Name]; ok {
+			return val, nil
 		}
-		return strconv.FormatFloat(e.Value, 'f', -1, 64), nil
+		return NumValue(0), nil
+	case *parser.BinaryExpression:
+		return interp.evalBinary(e)
+	case *parser.UnaryExpression:
+		return interp.evalUnary(e)
 	default:
-		return "", fmt.Errorf("unknown expression type")
+		return Value{}, fmt.Errorf("unknown expression type")
 	}
+}
+
+func (interp *Interpreter) evalBinary(e *parser.BinaryExpression) (Value, error) {
+	left, err := interp.evalExpression(e.Left)
+	if err != nil {
+		return Value{}, err
+	}
+	right, err := interp.evalExpression(e.Right)
+	if err != nil {
+		return Value{}, err
+	}
+
+	// String operations
+	if left.IsStr && right.IsStr {
+		switch e.Operator {
+		case "+":
+			return StrValue(left.StrVal + right.StrVal), nil
+		case "=":
+			return boolVal(left.StrVal == right.StrVal), nil
+		case "<>":
+			return boolVal(left.StrVal != right.StrVal), nil
+		case "<":
+			return boolVal(left.StrVal < right.StrVal), nil
+		case ">":
+			return boolVal(left.StrVal > right.StrVal), nil
+		case "<=":
+			return boolVal(left.StrVal <= right.StrVal), nil
+		case ">=":
+			return boolVal(left.StrVal >= right.StrVal), nil
+		default:
+			return Value{}, fmt.Errorf("operator %s not supported for strings", e.Operator)
+		}
+	}
+
+	// Numeric operations
+	l, err := left.AsNumber()
+	if err != nil {
+		return Value{}, err
+	}
+	r, err := right.AsNumber()
+	if err != nil {
+		return Value{}, err
+	}
+
+	switch e.Operator {
+	case "+":
+		return NumValue(l + r), nil
+	case "-":
+		return NumValue(l - r), nil
+	case "*":
+		return NumValue(l * r), nil
+	case "/":
+		if r == 0 {
+			return Value{}, fmt.Errorf("division by zero")
+		}
+		return NumValue(l / r), nil
+	case "=":
+		return boolVal(l == r), nil
+	case "<>":
+		return boolVal(l != r), nil
+	case "<":
+		return boolVal(l < r), nil
+	case ">":
+		return boolVal(l > r), nil
+	case "<=":
+		return boolVal(l <= r), nil
+	case ">=":
+		return boolVal(l >= r), nil
+	case "AND":
+		return boolVal(left.IsTruthy() && right.IsTruthy()), nil
+	case "OR":
+		return boolVal(left.IsTruthy() || right.IsTruthy()), nil
+	default:
+		return Value{}, fmt.Errorf("unknown operator: %s", e.Operator)
+	}
+}
+
+func (interp *Interpreter) evalUnary(e *parser.UnaryExpression) (Value, error) {
+	operand, err := interp.evalExpression(e.Operand)
+	if err != nil {
+		return Value{}, err
+	}
+
+	switch e.Operator {
+	case "-":
+		n, err := operand.AsNumber()
+		if err != nil {
+			return Value{}, err
+		}
+		return NumValue(-n), nil
+	case "NOT":
+		if operand.IsTruthy() {
+			return NumValue(0), nil
+		}
+		return NumValue(-1), nil
+	default:
+		return Value{}, fmt.Errorf("unknown unary operator: %s", e.Operator)
+	}
+}
+
+// boolVal returns BASIC-80 boolean: -1 for TRUE, 0 for FALSE
+func boolVal(b bool) Value {
+	if b {
+		return NumValue(-1)
+	}
+	return NumValue(0)
 }
 
 func (interp *Interpreter) findLineIndex(lineNum int) int {

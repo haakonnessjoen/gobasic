@@ -3,7 +3,7 @@ state 0
 	$accept: .program $end 
 	lines: .    (2)
 
-	.  reduce 2 (src line 42)
+	.  reduce 2 (src line 51)
 
 	program  goto 1
 	lines  goto 2
@@ -21,20 +21,20 @@ state 2
 
 	NUMBER  shift 5
 	NEWLINE  shift 4
-	.  reduce 1 (src line 35)
+	.  reduce 1 (src line 44)
 
 	line  goto 3
 
 state 3
 	lines:  lines line.    (3)
 
-	.  reduce 3 (src line 47)
+	.  reduce 3 (src line 56)
 
 
 state 4
 	line:  NEWLINE.    (4)
 
-	.  reduce 4 (src line 57)
+	.  reduce 4 (src line 66)
 
 
 state 5
@@ -53,14 +53,18 @@ state 6
 	line:  NUMBER statement.    (6)
 
 	NEWLINE  shift 9
-	.  reduce 6 (src line 66)
+	.  reduce 6 (src line 75)
 
 
 state 7
 	statement:  PRINT.expression 
 
-	NUMBER  shift 12
-	STRING  shift 11
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
 	.  error
 
 	expression  goto 10
@@ -68,49 +72,622 @@ state 7
 state 8
 	statement:  GOTO.NUMBER 
 
-	NUMBER  shift 13
+	NUMBER  shift 17
 	.  error
 
 
 state 9
 	line:  NUMBER statement NEWLINE.    (5)
 
-	.  reduce 5 (src line 62)
+	.  reduce 5 (src line 71)
 
 
 state 10
 	statement:  PRINT expression.    (7)
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
 
-	.  reduce 7 (src line 72)
+	LTEQ  shift 25
+	GTEQ  shift 26
+	NOTEQ  shift 27
+	AND  shift 28
+	OR  shift 29
+	'='  shift 22
+	'<'  shift 23
+	'>'  shift 24
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 7 (src line 81)
 
 
 state 11
-	expression:  STRING.    (9)
+	expression:  NOT.expression 
 
-	.  reduce 9 (src line 83)
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
 
+	expression  goto 30
 
 state 12
-	expression:  NUMBER.    (10)
+	expression:  '-'.expression 
 
-	.  reduce 10 (src line 88)
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
 
+	expression  goto 31
 
 state 13
+	expression:  '('.expression ')' 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 32
+
+state 14
+	expression:  NUMBER.    (24)
+
+	.  reduce 24 (src line 153)
+
+
+state 15
+	expression:  STRING.    (25)
+
+	.  reduce 25 (src line 157)
+
+
+state 16
+	expression:  IDENT.    (26)
+
+	.  reduce 26 (src line 161)
+
+
+state 17
 	statement:  GOTO NUMBER.    (8)
 
-	.  reduce 8 (src line 77)
+	.  reduce 8 (src line 86)
 
 
-10 terminals, 6 nonterminals
-11 grammar rules, 14/16000 states
+state 18
+	expression:  expression '+'.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 33
+
+state 19
+	expression:  expression '-'.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 34
+
+state 20
+	expression:  expression '*'.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 35
+
+state 21
+	expression:  expression '/'.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 36
+
+state 22
+	expression:  expression '='.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 37
+
+state 23
+	expression:  expression '<'.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 38
+
+state 24
+	expression:  expression '>'.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 39
+
+state 25
+	expression:  expression LTEQ.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 40
+
+state 26
+	expression:  expression GTEQ.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 41
+
+state 27
+	expression:  expression NOTEQ.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 42
+
+state 28
+	expression:  expression AND.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 43
+
+state 29
+	expression:  expression OR.expression 
+
+	NUMBER  shift 14
+	STRING  shift 15
+	IDENT  shift 16
+	NOT  shift 11
+	'-'  shift 12
+	'('  shift 13
+	.  error
+
+	expression  goto 44
+
+state 30
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  NOT expression.    (21)
+
+	LTEQ  shift 25
+	GTEQ  shift 26
+	NOTEQ  shift 27
+	'='  shift 22
+	'<'  shift 23
+	'>'  shift 24
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 21 (src line 141)
+
+
+state 31
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  '-' expression.    (22)
+
+	.  reduce 22 (src line 145)
+
+
+state 32
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  '(' expression.')' 
+
+	LTEQ  shift 25
+	GTEQ  shift 26
+	NOTEQ  shift 27
+	AND  shift 28
+	OR  shift 29
+	'='  shift 22
+	'<'  shift 23
+	'>'  shift 24
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	')'  shift 45
+	.  error
+
+
+state 33
+	expression:  expression.'+' expression 
+	expression:  expression '+' expression.    (9)
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 9 (src line 92)
+
+
+state 34
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression '-' expression.    (10)
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 10 (src line 97)
+
+
+state 35
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression '*' expression.    (11)
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	.  reduce 11 (src line 101)
+
+
+state 36
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression '/' expression.    (12)
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	.  reduce 12 (src line 105)
+
+
+state 37
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression '=' expression.    (13)
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 13 (src line 109)
+
+
+state 38
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression '<' expression.    (14)
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 14 (src line 113)
+
+
+state 39
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression '>' expression.    (15)
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 15 (src line 117)
+
+
+state 40
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression LTEQ expression.    (16)
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 16 (src line 121)
+
+
+state 41
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression GTEQ expression.    (17)
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 17 (src line 125)
+
+
+state 42
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression NOTEQ expression.    (18)
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 18 (src line 129)
+
+
+state 43
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression AND expression.    (19)
+	expression:  expression.OR expression 
+
+	LTEQ  shift 25
+	GTEQ  shift 26
+	NOTEQ  shift 27
+	'='  shift 22
+	'<'  shift 23
+	'>'  shift 24
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 19 (src line 133)
+
+
+state 44
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression OR expression.    (20)
+
+	LTEQ  shift 25
+	GTEQ  shift 26
+	NOTEQ  shift 27
+	AND  shift 28
+	'='  shift 22
+	'<'  shift 23
+	'>'  shift 24
+	'+'  shift 18
+	'-'  shift 19
+	'*'  shift 20
+	'/'  shift 21
+	.  reduce 20 (src line 137)
+
+
+state 45
+	expression:  '(' expression ')'.    (23)
+
+	.  reduce 23 (src line 149)
+
+
+26 terminals, 6 nonterminals
+27 grammar rules, 46/16000 states
 1 shift/reduce, 0 reduce/reduce conflicts reported
 55 working sets used
-memory: parser 4/240000
-0 extra closures
-8 shift entries, 1 exceptions
-5 goto entries
+memory: parser 19/240000
+31 extra closures
+186 shift entries, 1 exceptions
+20 goto entries
 0 entries saved by goto default
-Optimizer space used: output 13/240000
-13 table entries, 0 zero
-maximum spread: 8, maximum offset: 8
+Optimizer space used: output 98/240000
+98 table entries, 14 zero
+maximum spread: 26, maximum offset: 29

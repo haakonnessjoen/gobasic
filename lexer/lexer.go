@@ -91,6 +91,35 @@ func (l *Lexer) NextToken(tokenTypes map[string]int) (int, string) {
 		return l.scanWord(tokenTypes)
 	}
 
+	// Multi-char operators
+	if ch == '<' {
+		l.next()
+		if l.peek() == '=' {
+			l.next()
+			return tokenTypes["LTEQ"], "<="
+		}
+		if l.peek() == '>' {
+			l.next()
+			return tokenTypes["NOTEQ"], "<>"
+		}
+		return int('<'), "<"
+	}
+	if ch == '>' {
+		l.next()
+		if l.peek() == '=' {
+			l.next()
+			return tokenTypes["GTEQ"], ">="
+		}
+		return int('>'), ">"
+	}
+
+	// Single-char operators (return ASCII value directly — standard yacc convention)
+	switch ch {
+	case '+', '-', '*', '/', '(', ')', '=', ',', ';':
+		l.next()
+		return int(ch), string(ch)
+	}
+
 	// Unknown character
 	l.next()
 	return tokenTypes["ILLEGAL"], string(ch)

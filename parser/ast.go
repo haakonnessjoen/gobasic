@@ -63,3 +63,27 @@ type NumberLiteral struct {
 
 func (e *NumberLiteral) nodeType() string   { return "Number" }
 func (e *NumberLiteral) expressionNode()    {}
+
+// BinaryExpression: left op right
+type BinaryExpression struct {
+	Left     Expression
+	Operator string
+	Right    Expression
+}
+func (e *BinaryExpression) nodeType() string   { return "BinaryExpr" }
+func (e *BinaryExpression) expressionNode()    {}
+
+// UnaryExpression: op expr (e.g., -X, NOT X)
+type UnaryExpression struct {
+	Operator string
+	Operand  Expression
+}
+func (e *UnaryExpression) nodeType() string   { return "UnaryExpr" }
+func (e *UnaryExpression) expressionNode()    {}
+
+// VariableExpression: references a variable by name
+type VariableExpression struct {
+	Name string
+}
+func (e *VariableExpression) nodeType() string   { return "Variable" }
+func (e *VariableExpression) expressionNode()    {}

@@ -77,6 +77,41 @@ func TestLexDecimalNumber(t *testing.T) {
 	}
 }
 
+func TestLexOperators(t *testing.T) {
+	l := New("+ - * / ( ) = < > <= >= <>")
+	expected := []struct {
+		wantType int
+		wantLit  string
+	}{
+		{int('+'), "+"},
+		{int('-'), "-"},
+		{int('*'), "*"},
+		{int('/'), "/"},
+		{int('('), "("},
+		{int(')'), ")"},
+		{int('='), "="},
+		{int('<'), "<"},
+		{int('>'), ">"},
+		{8, "<="}, // LTEQ
+		{9, ">="}, // GTEQ
+		{10, "<>"}, // NOTEQ
+	}
+	tt := make(map[string]int)
+	for k, v := range testTokenTypes {
+		tt[k] = v
+	}
+	tt["LTEQ"] = 8
+	tt["GTEQ"] = 9
+	tt["NOTEQ"] = 10
+
+	for i, exp := range expected {
+		tok, lit := l.NextToken(tt)
+		if tok != exp.wantType || lit != exp.wantLit {
+			t.Errorf("token %d: got (%d, %q), want (%d, %q)", i, tok, lit, exp.wantType, exp.wantLit)
+		}
+	}
+}
+
 func TestLexCaseInsensitive(t *testing.T) {
 	l := New("print")
 	tok, lit := l.NextToken(testTokenTypes)
