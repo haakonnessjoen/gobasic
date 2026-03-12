@@ -30,6 +30,7 @@ type Interpreter struct {
 	vars      map[string]Value
 	forStack  []forFrame
 	callStack []int
+	col       int
 }
 
 func New(program *parser.Program) *Interpreter {
@@ -99,11 +100,35 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (jumped bool, err error) {
 	switch s := stmt.(type) {
 	case *parser.PrintStatement:
-		val, err := interp.evalExpression(s.Value)
-		if err != nil {
-			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		if len(s.Items) == 0 {
+			fmt.Fprintln(interp.output)
+			interp.col = 0
+			return false, nil
 		}
-		fmt.Fprintln(interp.output, val.String())
+		for _, item := range s.Items {
+			if item.Expr != nil {
+				val, err := interp.evalExpression(item.Expr)
+				if err != nil {
+					return false, fmt.Errorf("line %d: %w", lineNum, err)
+				}
+				str := val.String()
+				fmt.Fprint(interp.output, str)
+				interp.col += len(str)
+			}
+			switch item.Separator {
+			case ",":
+				spaces := 14 - (interp.col % 14)
+				fmt.Fprint(interp.output, strings.Repeat(" ", spaces))
+				interp.col += spaces
+			case ";":
+				// No spacing
+			}
+		}
+		last := s.Items[len(s.Items)-1]
+		if last.Separator == "" {
+			fmt.Fprintln(interp.output)
+			interp.col = 0
+		}
 		return false, nil
 
 	case *parser.GotoStatement:

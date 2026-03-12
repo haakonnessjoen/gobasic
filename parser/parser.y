@@ -10,13 +10,15 @@ var result *Program
 %}
 
 %union {
-	num     float64
-	str     string
-	line    *Line
-	lines   []*Line
-	stmt    Statement
-	expr    Expression
-	program *Program
+	num        float64
+	str        string
+	line       *Line
+	lines      []*Line
+	stmt       Statement
+	expr       Expression
+	program    *Program
+	printitems []PrintItem
+	printitem  PrintItem
 }
 
 %token <num> NUMBER
@@ -38,6 +40,8 @@ var result *Program
 %type <line>    line
 %type <stmt>    statement
 %type <expr>    expression
+%type <printitems> print_list
+%type <printitem>  print_item
 
 %%
 
@@ -79,9 +83,13 @@ line:
 	;
 
 statement:
-	PRINT expression
+	PRINT
 	{
-		$$ = &PrintStatement{Value: $2}
+		$$ = &PrintStatement{}
+	}
+	| PRINT print_list
+	{
+		$$ = &PrintStatement{Items: $2}
 	}
 	| GOTO NUMBER
 	{
@@ -138,6 +146,40 @@ statement:
 	| END
 	{
 		$$ = &EndStatement{}
+	}
+	;
+
+print_list:
+	print_item
+	{
+		$$ = []PrintItem{$1}
+	}
+	| print_list ';' print_item
+	{
+		$1[len($1)-1].Separator = ";"
+		$$ = append($1, $3)
+	}
+	| print_list ',' print_item
+	{
+		$1[len($1)-1].Separator = ","
+		$$ = append($1, $3)
+	}
+	| print_list ';'
+	{
+		$1[len($1)-1].Separator = ";"
+		$$ = $1
+	}
+	| print_list ','
+	{
+		$1[len($1)-1].Separator = ","
+		$$ = $1
+	}
+	;
+
+print_item:
+	expression
+	{
+		$$ = PrintItem{Expr: $1}
 	}
 	;
 

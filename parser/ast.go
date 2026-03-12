@@ -32,9 +32,15 @@ type Line struct {
 
 func (l *Line) nodeType() string { return "Line" }
 
-// PrintStatement: PRINT expression
+// PrintItem is one element in a PRINT statement's output list.
+type PrintItem struct {
+	Expr      Expression // the value to print
+	Separator string     // "" = end, ";" = compact, "," = zone
+}
+
+// PrintStatement: PRINT [item [{;|,} item]...] [{;|,}]
 type PrintStatement struct {
-	Value Expression
+	Items []PrintItem
 }
 
 func (s *PrintStatement) nodeType() string  { return "Print" }

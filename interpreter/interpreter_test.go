@@ -310,6 +310,52 @@ func TestIntegrationForWithGosub(t *testing.T) {
 	}
 }
 
+func TestPrintSemicolon(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"A\";\"B\";\"C\"\n", 100)
+	if out != "ABC\n" {
+		t.Errorf("got %q, want %q", out, "ABC\n")
+	}
+}
+
+func TestPrintTrailingSemicolon(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"A\";\n20 PRINT \"B\"\n", 100)
+	if out != "AB\n" {
+		t.Errorf("got %q, want %q", out, "AB\n")
+	}
+}
+
+func TestPrintCommaZones(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"A\",\"B\"\n", 100)
+	// "A" at col 0, then comma pads to col 14, then "B", then newline
+	want := "A             B\n"
+	if out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+func TestPrintBare(t *testing.T) {
+	out := runProgram(t, "10 PRINT\n", 100)
+	if out != "\n" {
+		t.Errorf("got %q, want %q", out, "\n")
+	}
+}
+
+func TestPrintMultipleExpressions(t *testing.T) {
+	out := runProgram(t, "10 LET X = 5\n20 PRINT \"X =\";X\n", 100)
+	if out != "X =5\n" {
+		t.Errorf("got %q, want %q", out, "X =5\n")
+	}
+}
+
+func TestPrintTrailingComma(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"A\",\n20 PRINT \"B\"\n", 100)
+	// "A" then comma pads to col 14, no newline, then "B" then newline
+	want := "A             B\n"
+	if out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {
