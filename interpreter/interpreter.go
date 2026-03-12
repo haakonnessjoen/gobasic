@@ -1,10 +1,13 @@
 package interpreter
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
 	"sort"
+	"strconv"
+	"strings"
 
 	"gobasic/parser"
 )
@@ -15,6 +18,8 @@ type Interpreter struct {
 	order   []int
 	pc      int
 	output  io.Writer
+	input   io.Reader
+	scanner *bufio.Scanner
 	vars    map[string]Value
 }
 
@@ -23,6 +28,7 @@ func New(program *parser.Program) *Interpreter {
 		program: program,
 		lines:   make(map[int]*parser.Line),
 		output:  os.Stdout,
+		input:   os.Stdin,
 		vars:    make(map[string]Value),
 	}
 
@@ -39,6 +45,10 @@ func (interp *Interpreter) SetOutput(w io.Writer) {
 	interp.output = w
 }
 
+func (interp *Interpreter) SetInput(r io.Reader) {
+	interp.input = r
+}
+
 func (interp *Interpreter) Run() error {
 	return interp.RunWithLimit(0)
 }
@@ -49,6 +59,7 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 		return nil
 	}
 
+	interp.scanner = bufio.NewScanner(interp.input)
 	interp.pc = 0
 	steps := 0
 
@@ -112,6 +123,31 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 			return false, fmt.Errorf("line %d: %w", lineNum, err)
 		}
 		interp.vars[s.Variable] = val
+		return false, nil
+
+	case *parser.InputStatement:
+		// Print prompt
+		if s.Prompt != "" {
+			fmt.Fprint(interp.output, s.Prompt)
+		}
+		fmt.Fprint(interp.output, "? ")
+
+		// Read line
+		if !interp.scanner.Scan() {
+			return false, fmt.Errorf("line %d: INPUT: unexpected end of input", lineNum)
+		}
+		text := interp.scanner.Text()
+
+		// If variable name ends with $, store as string; otherwise try number
+		if strings.HasSuffix(s.Variable, "$") {
+			interp.vars[s.Variable] = StrValue(text)
+		} else {
+			val, err := strconv.ParseFloat(text, 64)
+			if err != nil {
+				return false, fmt.Errorf("line %d: INPUT: invalid number: %s", lineNum, text)
+			}
+			interp.vars[s.Variable] = NumValue(val)
+		}
 		return false, nil
 
 	default:

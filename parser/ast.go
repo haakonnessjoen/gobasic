@@ -106,3 +106,12 @@ type IfStatement struct {
 
 func (s *IfStatement) nodeType() string  { return "If" }
 func (s *IfStatement) statementNode()    {}
+
+// InputStatement: INPUT ["prompt";] variable
+type InputStatement struct {
+	Prompt   string // optional prompt string, empty if none
+	Variable string
+}
+
+func (s *InputStatement) nodeType() string  { return "Input" }
+func (s *InputStatement) statementNode()    {}

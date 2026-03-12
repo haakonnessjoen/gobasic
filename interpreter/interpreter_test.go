@@ -155,6 +155,50 @@ func TestIfThen(t *testing.T) {
 	}
 }
 
+func TestInput(t *testing.T) {
+	source := "10 INPUT X\n20 PRINT X\n"
+	program, errors := parser.Parse(source)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+
+	var outBuf bytes.Buffer
+	inBuf := strings.NewReader("42\n")
+
+	interp := New(program)
+	interp.SetOutput(&outBuf)
+	interp.SetInput(inBuf)
+	err := interp.RunWithLimit(100)
+	if err != nil {
+		t.Fatalf("runtime error: %v", err)
+	}
+	if got := outBuf.String(); got != "? 42\n" {
+		t.Errorf("got %q, want %q", got, "? 42\n")
+	}
+}
+
+func TestInputWithPrompt(t *testing.T) {
+	source := `10 INPUT "Enter name"; N$` + "\n" + `20 PRINT N$` + "\n"
+	program, errors := parser.Parse(source)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+
+	var outBuf bytes.Buffer
+	inBuf := strings.NewReader("Alice\n")
+
+	interp := New(program)
+	interp.SetOutput(&outBuf)
+	interp.SetInput(inBuf)
+	err := interp.RunWithLimit(100)
+	if err != nil {
+		t.Fatalf("runtime error: %v", err)
+	}
+	if got := outBuf.String(); got != "Enter name? Alice\n" {
+		t.Errorf("got %q, want %q", got, "Enter name? Alice\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {
