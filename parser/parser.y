@@ -23,11 +23,12 @@ var result *Program
 	exprs      []Expression
 	arraydecls []ArrayDecl
 	arraydecl  ArrayDecl
+	nums       []int
 }
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 
@@ -50,6 +51,7 @@ var result *Program
 %type <exprs>  expr_list
 %type <arraydecls> dim_list
 %type <arraydecl>  dim_item
+%type <nums> number_list
 
 %%
 
@@ -183,6 +185,14 @@ statement:
 	{
 		$$ = &ArrayAssignStatement{Name: $1, Indices: $3, Value: $6}
 	}
+	| ON expression GOTO number_list
+	{
+		$$ = &OnGotoStatement{Expr: $2, Targets: $4}
+	}
+	| ON expression GOSUB number_list
+	{
+		$$ = &OnGosubStatement{Expr: $2, Targets: $4}
+	}
 	;
 
 print_list:
@@ -256,6 +266,17 @@ dim_item:
 	IDENT '(' expr_list ')'
 	{
 		$$ = ArrayDecl{Name: $1, Dimensions: $3}
+	}
+	;
+
+number_list:
+	NUMBER
+	{
+		$$ = []int{int($1)}
+	}
+	| number_list ',' NUMBER
+	{
+		$$ = append($1, int($3))
 	}
 	;
 
@@ -371,6 +392,7 @@ var TokenTypes = map[string]int{
 	"DATA":    DATA,
 	"RESTORE": RESTORE,
 	"DIM":     DIM,
+	"ON":      ON,
 }
 
 type basicLex struct {

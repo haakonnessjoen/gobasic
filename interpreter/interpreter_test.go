@@ -440,6 +440,30 @@ func TestStringArray(t *testing.T) {
 	}
 }
 
+func TestOnGoto(t *testing.T) {
+	source := "10 X = 2\n20 ON X GOTO 100,200,300\n30 END\n100 PRINT 1\n110 END\n200 PRINT 2\n210 END\n300 PRINT 3\n"
+	out := runProgram(t, source, 100)
+	if out != "2\n" {
+		t.Errorf("got %q, want %q", out, "2\n")
+	}
+}
+
+func TestOnGotoFallthrough(t *testing.T) {
+	source := "10 ON 5 GOTO 100,200\n20 PRINT \"fallthrough\"\n30 END\n100 PRINT 1\n200 PRINT 2\n"
+	out := runProgram(t, source, 100)
+	if out != "fallthrough\n" {
+		t.Errorf("got %q, want %q", out, "fallthrough\n")
+	}
+}
+
+func TestOnGosub(t *testing.T) {
+	source := "10 ON 1 GOSUB 100,200\n20 PRINT \"back\"\n30 END\n100 PRINT \"sub1\"\n110 RETURN\n200 PRINT \"sub2\"\n210 RETURN\n"
+	out := runProgram(t, source, 100)
+	if out != "sub1\nback\n" {
+		t.Errorf("got %q, want %q", out, "sub1\nback\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {

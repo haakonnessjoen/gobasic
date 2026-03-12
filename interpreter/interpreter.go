@@ -329,6 +329,41 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		}
 		return false, nil
 
+	case *parser.OnGotoStatement:
+		val, err := interp.evalExpression(s.Expr)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		idx := int(val.NumVal)
+		if idx >= 1 && idx <= len(s.Targets) {
+			target := s.Targets[idx-1]
+			lineIdx := interp.findLineIndex(target)
+			if lineIdx < 0 {
+				return false, fmt.Errorf("line %d: ON...GOTO target %d not found", lineNum, target)
+			}
+			interp.pc = lineIdx
+			return true, nil
+		}
+		return false, nil // out of range: fall through
+
+	case *parser.OnGosubStatement:
+		val, err := interp.evalExpression(s.Expr)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		idx := int(val.NumVal)
+		if idx >= 1 && idx <= len(s.Targets) {
+			target := s.Targets[idx-1]
+			lineIdx := interp.findLineIndex(target)
+			if lineIdx < 0 {
+				return false, fmt.Errorf("line %d: ON...GOSUB target %d not found", lineNum, target)
+			}
+			interp.callStack = append(interp.callStack, interp.pc+1)
+			interp.pc = lineIdx
+			return true, nil
+		}
+		return false, nil
+
 	case *parser.ArrayAssignStatement:
 		indices := make([]int, len(s.Indices))
 		for i, expr := range s.Indices {

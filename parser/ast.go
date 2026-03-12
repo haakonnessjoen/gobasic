@@ -217,3 +217,19 @@ type ArrayAssignStatement struct {
 }
 func (s *ArrayAssignStatement) nodeType() string { return "ArrayAssign" }
 func (s *ArrayAssignStatement) statementNode()   {}
+
+// OnGotoStatement: ON expr GOTO line1, line2, ...
+type OnGotoStatement struct {
+	Expr    Expression
+	Targets []int
+}
+func (s *OnGotoStatement) nodeType() string { return "OnGoto" }
+func (s *OnGotoStatement) statementNode()   {}
+
+// OnGosubStatement: ON expr GOSUB line1, line2, ...
+type OnGosubStatement struct {
+	Expr    Expression
+	Targets []int
+}
+func (s *OnGosubStatement) nodeType() string { return "OnGosub" }
+func (s *OnGosubStatement) statementNode()   {}
