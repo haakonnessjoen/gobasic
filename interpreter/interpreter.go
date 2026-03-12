@@ -301,6 +301,14 @@ func (interp *Interpreter) evalBinary(e *parser.BinaryExpression) (Value, error)
 		}
 	}
 
+	// Logical operators use truthiness, not numeric coercion
+	switch e.Operator {
+	case "AND":
+		return boolVal(left.IsTruthy() && right.IsTruthy()), nil
+	case "OR":
+		return boolVal(left.IsTruthy() || right.IsTruthy()), nil
+	}
+
 	// Numeric operations
 	l, err := left.AsNumber()
 	if err != nil {
@@ -335,10 +343,6 @@ func (interp *Interpreter) evalBinary(e *parser.BinaryExpression) (Value, error)
 		return boolVal(l <= r), nil
 	case ">=":
 		return boolVal(l >= r), nil
-	case "AND":
-		return boolVal(left.IsTruthy() && right.IsTruthy()), nil
-	case "OR":
-		return boolVal(left.IsTruthy() || right.IsTruthy()), nil
 	default:
 		return Value{}, fmt.Errorf("unknown operator: %s", e.Operator)
 	}

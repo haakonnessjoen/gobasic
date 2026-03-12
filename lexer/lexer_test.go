@@ -78,7 +78,7 @@ func TestLexDecimalNumber(t *testing.T) {
 }
 
 func TestLexOperators(t *testing.T) {
-	l := New("+ - * / ( ) = < > <= >= <>")
+	l := New("+ - * / ( ) = , ; < > <= >= <>")
 	expected := []struct {
 		wantType int
 		wantLit  string
@@ -90,6 +90,8 @@ func TestLexOperators(t *testing.T) {
 		{int('('), "("},
 		{int(')'), ")"},
 		{int('='), "="},
+		{int(','), ","},
+		{int(';'), ";"},
 		{int('<'), "<"},
 		{int('>'), ">"},
 		{8, "<="}, // LTEQ
