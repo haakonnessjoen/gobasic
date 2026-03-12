@@ -28,7 +28,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 
@@ -192,6 +192,14 @@ statement:
 	| ON expression GOSUB number_list
 	{
 		$$ = &OnGosubStatement{Expr: $2, Targets: $4}
+	}
+	| WHILE expression
+	{
+		$$ = &WhileStatement{Condition: $2}
+	}
+	| WEND
+	{
+		$$ = &WendStatement{}
 	}
 	;
 
@@ -393,6 +401,8 @@ var TokenTypes = map[string]int{
 	"RESTORE": RESTORE,
 	"DIM":     DIM,
 	"ON":      ON,
+	"WHILE": WHILE,
+	"WEND":  WEND,
 }
 
 type basicLex struct {

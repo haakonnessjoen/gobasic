@@ -464,6 +464,30 @@ func TestOnGosub(t *testing.T) {
 	}
 }
 
+func TestWhileWend(t *testing.T) {
+	source := "10 X = 1\n20 WHILE X <= 5\n30 PRINT X\n40 X = X + 1\n50 WEND\n"
+	out := runProgram(t, source, 1000)
+	if out != "1\n2\n3\n4\n5\n" {
+		t.Errorf("got %q, want %q", out, "1\n2\n3\n4\n5\n")
+	}
+}
+
+func TestWhileFalseSkip(t *testing.T) {
+	source := "10 WHILE 0\n20 PRINT \"never\"\n30 WEND\n40 PRINT \"after\"\n"
+	out := runProgram(t, source, 100)
+	if out != "after\n" {
+		t.Errorf("got %q, want %q", out, "after\n")
+	}
+}
+
+func TestWhileNested(t *testing.T) {
+	source := "10 X = 1\n20 WHILE X <= 2\n30 Y = 1\n40 WHILE Y <= 2\n50 PRINT X * 10 + Y\n60 Y = Y + 1\n70 WEND\n80 X = X + 1\n90 WEND\n"
+	out := runProgram(t, source, 1000)
+	if out != "11\n12\n21\n22\n" {
+		t.Errorf("got %q, want %q", out, "11\n12\n21\n22\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {

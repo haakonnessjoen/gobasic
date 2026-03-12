@@ -233,3 +233,15 @@ type OnGosubStatement struct {
 }
 func (s *OnGosubStatement) nodeType() string { return "OnGosub" }
 func (s *OnGosubStatement) statementNode()   {}
+
+// WhileStatement: WHILE condition
+type WhileStatement struct {
+	Condition Expression
+}
+func (s *WhileStatement) nodeType() string { return "While" }
+func (s *WhileStatement) statementNode()   {}
+
+// WendStatement: WEND
+type WendStatement struct{}
+func (s *WendStatement) nodeType() string { return "Wend" }
+func (s *WendStatement) statementNode()   {}

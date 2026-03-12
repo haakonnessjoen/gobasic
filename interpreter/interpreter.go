@@ -24,6 +24,10 @@ type forFrame struct {
 	loopPC   int // pc index of the line AFTER the FOR statement
 }
 
+type whileFrame struct {
+	loopPC int // pc index of the WHILE line itself (to re-check condition)
+}
+
 type Interpreter struct {
 	program  *parser.Program
 	lines    map[int]*parser.Line
@@ -34,8 +38,9 @@ type Interpreter struct {
 	scanner  *bufio.Scanner
 	vars      map[string]Value
 	arrays    map[string]*BasicArray
-	forStack  []forFrame
-	callStack []int
+	forStack   []forFrame
+	whileStack []whileFrame
+	callStack  []int
 	col       int
 	dataList  []Value
 	dataPtr   int
@@ -381,6 +386,41 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 			return false, fmt.Errorf("line %d: %w", lineNum, err)
 		}
 		return false, nil
+
+	case *parser.WhileStatement:
+		cond, err := interp.evalExpression(s.Condition)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		if cond.IsTruthy() {
+			interp.whileStack = append(interp.whileStack, whileFrame{loopPC: interp.pc})
+			return false, nil
+		}
+		// Condition false: skip to matching WEND
+		depth := 1
+		for i := interp.pc + 1; i < len(interp.order); i++ {
+			stmt := interp.lines[interp.order[i]].Statement
+			if _, ok := stmt.(*parser.WhileStatement); ok {
+				depth++
+			}
+			if _, ok := stmt.(*parser.WendStatement); ok {
+				depth--
+				if depth == 0 {
+					interp.pc = i + 1
+					return true, nil
+				}
+			}
+		}
+		return false, fmt.Errorf("line %d: WHILE without WEND", lineNum)
+
+	case *parser.WendStatement:
+		if len(interp.whileStack) == 0 {
+			return false, fmt.Errorf("line %d: WEND without WHILE", lineNum)
+		}
+		frame := interp.whileStack[len(interp.whileStack)-1]
+		interp.whileStack = interp.whileStack[:len(interp.whileStack)-1]
+		interp.pc = frame.loopPC // jump back to WHILE (it will re-push if truthy)
+		return true, nil
 
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)
