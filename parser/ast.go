@@ -115,3 +115,22 @@ type InputStatement struct {
 
 func (s *InputStatement) nodeType() string  { return "Input" }
 func (s *InputStatement) statementNode()    {}
+
+// ForStatement: FOR var = start TO end [STEP step]
+type ForStatement struct {
+	Variable string
+	Start    Expression
+	End      Expression
+	Step     Expression // nil means STEP 1
+}
+
+func (s *ForStatement) nodeType() string  { return "For" }
+func (s *ForStatement) statementNode()    {}
+
+// NextStatement: NEXT [var]
+type NextStatement struct {
+	Variable string // empty string means next innermost loop
+}
+
+func (s *NextStatement) nodeType() string  { return "Next" }
+func (s *NextStatement) statementNode()    {}

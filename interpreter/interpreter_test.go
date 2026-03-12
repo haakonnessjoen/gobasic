@@ -199,6 +199,48 @@ func TestInputWithPrompt(t *testing.T) {
 	}
 }
 
+func TestForNext(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{
+			"simple count",
+			"10 FOR I = 1 TO 3\n20 PRINT I\n30 NEXT I\n",
+			"1\n2\n3\n",
+		},
+		{
+			"step 2",
+			"10 FOR I = 0 TO 6 STEP 2\n20 PRINT I\n30 NEXT I\n",
+			"0\n2\n4\n6\n",
+		},
+		{
+			"countdown",
+			"10 FOR I = 3 TO 1 STEP -1\n20 PRINT I\n30 NEXT I\n",
+			"3\n2\n1\n",
+		},
+		{
+			"nested",
+			"10 FOR I = 1 TO 2\n20 FOR J = 1 TO 2\n30 PRINT I * 10 + J\n40 NEXT J\n50 NEXT I\n",
+			"11\n12\n21\n22\n",
+		},
+		{
+			"next without var",
+			"10 FOR I = 1 TO 3\n20 PRINT I\n30 NEXT\n",
+			"1\n2\n3\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := runProgram(t, tt.source, 1000)
+			if out != tt.want {
+				t.Errorf("got %q, want %q", out, tt.want)
+			}
+		})
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {

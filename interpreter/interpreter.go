@@ -12,15 +12,23 @@ import (
 	"gobasic/parser"
 )
 
+type forFrame struct {
+	variable string
+	end      float64
+	step     float64
+	loopPC   int // pc index of the line AFTER the FOR statement
+}
+
 type Interpreter struct {
-	program *parser.Program
-	lines   map[int]*parser.Line
-	order   []int
-	pc      int
-	output  io.Writer
-	input   io.Reader
-	scanner *bufio.Scanner
-	vars    map[string]Value
+	program  *parser.Program
+	lines    map[int]*parser.Line
+	order    []int
+	pc       int
+	output   io.Writer
+	input    io.Reader
+	scanner  *bufio.Scanner
+	vars     map[string]Value
+	forStack []forFrame
 }
 
 func New(program *parser.Program) *Interpreter {
@@ -124,6 +132,69 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		}
 		interp.vars[s.Variable] = val
 		return false, nil
+
+	case *parser.ForStatement:
+		start, err := interp.evalExpression(s.Start)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		endVal, err := interp.evalExpression(s.End)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		stepVal := 1.0
+		if s.Step != nil {
+			sv, err := interp.evalExpression(s.Step)
+			if err != nil {
+				return false, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			stepVal = sv.NumVal
+		}
+		startNum, _ := start.AsNumber()
+		endNum, _ := endVal.AsNumber()
+		interp.vars[s.Variable] = NumValue(startNum)
+		interp.forStack = append(interp.forStack, forFrame{
+			variable: s.Variable,
+			end:      endNum,
+			step:     stepVal,
+			loopPC:   interp.pc + 1,
+		})
+		return false, nil
+
+	case *parser.NextStatement:
+		if len(interp.forStack) == 0 {
+			return false, fmt.Errorf("line %d: NEXT without FOR", lineNum)
+		}
+		idx := len(interp.forStack) - 1
+		if s.Variable != "" {
+			found := false
+			for i := len(interp.forStack) - 1; i >= 0; i-- {
+				if interp.forStack[i].variable == s.Variable {
+					idx = i
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false, fmt.Errorf("line %d: NEXT %s without matching FOR", lineNum, s.Variable)
+			}
+		}
+		frame := &interp.forStack[idx]
+		current := interp.vars[frame.variable].NumVal
+		current += frame.step
+		interp.vars[frame.variable] = NumValue(current)
+		done := false
+		if frame.step > 0 {
+			done = current > frame.end
+		} else {
+			done = current < frame.end
+		}
+		if done {
+			interp.forStack = interp.forStack[:idx]
+			return false, nil
+		}
+		interp.pc = frame.loopPC
+		return true, nil
 
 	case *parser.InputStatement:
 		// Print prompt
