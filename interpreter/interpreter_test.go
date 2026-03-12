@@ -364,6 +364,45 @@ func TestRem(t *testing.T) {
 	}
 }
 
+func TestReadData(t *testing.T) {
+	source := "10 READ A, B, C\n20 PRINT A + B + C\n30 DATA 10, 20, 30\n"
+	out := runProgram(t, source, 100)
+	if out != "60\n" {
+		t.Errorf("got %q, want %q", out, "60\n")
+	}
+}
+
+func TestReadDataString(t *testing.T) {
+	source := "10 READ A$\n20 READ B\n30 PRINT A$;B\n40 DATA \"hello\", 42\n"
+	out := runProgram(t, source, 100)
+	if out != "hello42\n" {
+		t.Errorf("got %q, want %q", out, "hello42\n")
+	}
+}
+
+func TestRestore(t *testing.T) {
+	source := "10 READ A\n20 RESTORE\n30 READ B\n40 PRINT A;B\n50 DATA 7\n"
+	out := runProgram(t, source, 100)
+	if out != "77\n" {
+		t.Errorf("got %q, want %q", out, "77\n")
+	}
+}
+
+func TestReadOutOfData(t *testing.T) {
+	source := "10 READ A, B\n20 DATA 1\n"
+	program, errors := parser.Parse(source)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	var buf bytes.Buffer
+	interp := New(program)
+	interp.SetOutput(&buf)
+	err := interp.RunWithLimit(100)
+	if err == nil {
+		t.Fatal("expected error for reading past end of data")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {

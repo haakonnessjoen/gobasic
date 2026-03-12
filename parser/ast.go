@@ -166,3 +166,25 @@ type RemStatement struct{}
 
 func (s *RemStatement) nodeType() string { return "Rem" }
 func (s *RemStatement) statementNode()   {}
+
+// ReadStatement: READ var1, var2, ...
+type ReadStatement struct {
+	Variables []string
+}
+
+func (s *ReadStatement) nodeType() string { return "Read" }
+func (s *ReadStatement) statementNode()   {}
+
+// DataStatement: DATA val1, val2, ...
+type DataStatement struct {
+	Values []Expression
+}
+
+func (s *DataStatement) nodeType() string { return "Data" }
+func (s *DataStatement) statementNode()   {}
+
+// RestoreStatement: RESTORE
+type RestoreStatement struct{}
+
+func (s *RestoreStatement) nodeType() string { return "Restore" }
+func (s *RestoreStatement) statementNode()   {}

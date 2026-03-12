@@ -31,6 +31,8 @@ type Interpreter struct {
 	forStack  []forFrame
 	callStack []int
 	col       int
+	dataList  []Value
+	dataPtr   int
 }
 
 func New(program *parser.Program) *Interpreter {
@@ -72,6 +74,22 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 	interp.scanner = bufio.NewScanner(interp.input)
 	interp.pc = 0
 	steps := 0
+
+	// Pre-execution: collect all DATA values
+	interp.dataList = nil
+	interp.dataPtr = 0
+	for _, lineNum := range interp.order {
+		line := interp.lines[lineNum]
+		if ds, ok := line.Statement.(*parser.DataStatement); ok {
+			for _, expr := range ds.Values {
+				val, err := interp.evalExpression(expr)
+				if err != nil {
+					return fmt.Errorf("line %d: DATA: %w", lineNum, err)
+				}
+				interp.dataList = append(interp.dataList, val)
+			}
+		}
+	}
 
 	for interp.pc < len(interp.order) {
 		if maxSteps > 0 {
@@ -270,6 +288,24 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		return true, nil
 
 	case *parser.RemStatement:
+		return false, nil
+
+	case *parser.ReadStatement:
+		for _, varName := range s.Variables {
+			if interp.dataPtr >= len(interp.dataList) {
+				return false, fmt.Errorf("line %d: READ: out of data", lineNum)
+			}
+			interp.vars[varName] = interp.dataList[interp.dataPtr]
+			interp.dataPtr++
+		}
+		return false, nil
+
+	case *parser.DataStatement:
+		// No-op at runtime — data already collected
+		return false, nil
+
+	case *parser.RestoreStatement:
+		interp.dataPtr = 0
 		return false, nil
 
 	default:

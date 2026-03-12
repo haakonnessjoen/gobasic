@@ -19,11 +19,13 @@ var result *Program
 	program    *Program
 	printitems []PrintItem
 	printitem  PrintItem
+	idents  []string
+	exprs   []Expression
 }
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 
@@ -42,6 +44,8 @@ var result *Program
 %type <expr>    expression
 %type <printitems> print_list
 %type <printitem>  print_item
+%type <idents> ident_list
+%type <exprs>  expr_list
 
 %%
 
@@ -151,6 +155,18 @@ statement:
 	{
 		$$ = &RemStatement{}
 	}
+	| READ ident_list
+	{
+		$$ = &ReadStatement{Variables: $2}
+	}
+	| DATA expr_list
+	{
+		$$ = &DataStatement{Values: $2}
+	}
+	| RESTORE
+	{
+		$$ = &RestoreStatement{}
+	}
 	;
 
 print_list:
@@ -184,6 +200,28 @@ print_item:
 	expression
 	{
 		$$ = PrintItem{Expr: $1}
+	}
+	;
+
+ident_list:
+	IDENT
+	{
+		$$ = []string{$1}
+	}
+	| ident_list ',' IDENT
+	{
+		$$ = append($1, $3)
+	}
+	;
+
+expr_list:
+	expression
+	{
+		$$ = []Expression{$1}
+	}
+	| expr_list ',' expression
+	{
+		$$ = append($1, $3)
 	}
 	;
 
@@ -289,8 +327,11 @@ var TokenTypes = map[string]int{
 	"NEXT":   NEXT,
 	"GOSUB":  GOSUB,
 	"RETURN": RETURN,
-	"END":    END,
-	"REM":    REM,
+	"END":     END,
+	"REM":     REM,
+	"READ":    READ,
+	"DATA":    DATA,
+	"RESTORE": RESTORE,
 }
 
 type basicLex struct {
