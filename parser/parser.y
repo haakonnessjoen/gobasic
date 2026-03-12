@@ -23,7 +23,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 
@@ -146,6 +146,10 @@ statement:
 	| END
 	{
 		$$ = &EndStatement{}
+	}
+	| REM
+	{
+		$$ = &RemStatement{}
 	}
 	;
 
@@ -286,6 +290,7 @@ var TokenTypes = map[string]int{
 	"GOSUB":  GOSUB,
 	"RETURN": RETURN,
 	"END":    END,
+	"REM":    REM,
 }
 
 type basicLex struct {

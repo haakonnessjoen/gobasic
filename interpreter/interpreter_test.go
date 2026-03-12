@@ -356,6 +356,14 @@ func TestPrintTrailingComma(t *testing.T) {
 	}
 }
 
+func TestRem(t *testing.T) {
+	source := "10 REM This is a comment\n20 PRINT \"hello\"\n"
+	out := runProgram(t, source, 100)
+	if out != "hello\n" {
+		t.Errorf("got %q, want %q", out, "hello\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {

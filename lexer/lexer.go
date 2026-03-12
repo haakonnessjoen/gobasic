@@ -169,6 +169,12 @@ func (l *Lexer) scanWord(tokenTypes map[string]int) (int, string) {
 
 	// Check if it's a keyword
 	if tok, ok := tokenTypes[word]; ok {
+		// REM: consume rest of line (the comment text)
+		if word == "REM" {
+			for l.peek() != 0 && l.peek() != '\n' {
+				l.next()
+			}
+		}
 		return tok, word
 	}
 

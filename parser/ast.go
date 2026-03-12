@@ -160,3 +160,9 @@ type EndStatement struct{}
 
 func (s *EndStatement) nodeType() string  { return "End" }
 func (s *EndStatement) statementNode()    {}
+
+// RemStatement: REM (comment — no-op)
+type RemStatement struct{}
+
+func (s *RemStatement) nodeType() string { return "Rem" }
+func (s *RemStatement) statementNode()   {}

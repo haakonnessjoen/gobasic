@@ -269,6 +269,9 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		interp.pc = len(interp.order) // jump past end
 		return true, nil
 
+	case *parser.RemStatement:
+		return false, nil
+
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)
 	}
