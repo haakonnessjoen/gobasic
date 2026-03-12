@@ -94,6 +94,18 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		interp.pc = idx
 		return true, nil
 
+	case *parser.IfStatement:
+		cond, err := interp.evalExpression(s.Condition)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		if cond.IsTruthy() {
+			return interp.execStatement(s.Consequent, lineNum)
+		} else if s.Alternative != nil {
+			return interp.execStatement(s.Alternative, lineNum)
+		}
+		return false, nil
+
 	case *parser.LetStatement:
 		val, err := interp.evalExpression(s.Value)
 		if err != nil {

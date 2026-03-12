@@ -21,7 +21,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 
@@ -94,6 +94,14 @@ statement:
 	| IDENT '=' expression
 	{
 		$$ = &LetStatement{Variable: $1, Value: $3}
+	}
+	| IF expression THEN statement ELSE statement
+	{
+		$$ = &IfStatement{Condition: $2, Consequent: $4, Alternative: $6}
+	}
+	| IF expression THEN statement
+	{
+		$$ = &IfStatement{Condition: $2, Consequent: $4}
 	}
 	;
 
@@ -189,6 +197,9 @@ var TokenTypes = map[string]int{
 	"AND":    AND,
 	"OR":     OR,
 	"NOT":    NOT,
+	"IF":     IF,
+	"THEN":   THEN,
+	"ELSE":   ELSE,
 }
 
 type basicLex struct {

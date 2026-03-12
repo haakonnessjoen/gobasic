@@ -96,3 +96,13 @@ type VariableExpression struct {
 }
 func (e *VariableExpression) nodeType() string   { return "Variable" }
 func (e *VariableExpression) expressionNode()    {}
+
+// IfStatement: IF condition THEN consequent [ELSE alternative]
+type IfStatement struct {
+	Condition   Expression
+	Consequent  Statement
+	Alternative Statement // nil if no ELSE
+}
+
+func (s *IfStatement) nodeType() string  { return "If" }
+func (s *IfStatement) statementNode()    {}

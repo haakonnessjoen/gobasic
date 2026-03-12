@@ -135,6 +135,26 @@ func TestStringVariables(t *testing.T) {
 	}
 }
 
+func TestIfThen(t *testing.T) {
+	tests := []struct {
+		source string
+		want   string
+	}{
+		{"10 IF 1 THEN PRINT \"yes\"\n", "yes\n"},
+		{"10 IF 0 THEN PRINT \"yes\"\n", ""},
+		{"10 LET X = 5\n20 IF X > 3 THEN PRINT \"big\"\n", "big\n"},
+		{"10 IF 0 THEN PRINT \"yes\" ELSE PRINT \"no\"\n", "no\n"},
+		{"10 IF 1 THEN PRINT \"yes\" ELSE PRINT \"no\"\n", "yes\n"},
+		{"10 IF 1 THEN GOTO 30\n20 PRINT \"skip\"\n30 PRINT \"here\"\n", "here\n"},
+	}
+	for _, tt := range tests {
+		out := runProgram(t, tt.source, 100)
+		if out != tt.want {
+			t.Errorf("source %q: got %q, want %q", tt.source, out, tt.want)
+		}
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {
