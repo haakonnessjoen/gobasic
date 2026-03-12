@@ -31,15 +31,16 @@ const STRING = 57347
 const IDENT = 57348
 const PRINT = 57349
 const GOTO = 57350
-const NEWLINE = 57351
-const ILLEGAL = 57352
-const LTEQ = 57353
-const GTEQ = 57354
-const NOTEQ = 57355
-const AND = 57356
-const OR = 57357
-const NOT = 57358
-const UMINUS = 57359
+const LET = 57351
+const NEWLINE = 57352
+const ILLEGAL = 57353
+const LTEQ = 57354
+const GTEQ = 57355
+const NOTEQ = 57356
+const AND = 57357
+const OR = 57358
+const NOT = 57359
+const UMINUS = 57360
 
 var basicToknames = [...]string{
 	"$end",
@@ -50,6 +51,7 @@ var basicToknames = [...]string{
 	"IDENT",
 	"PRINT",
 	"GOTO",
+	"LET",
 	"NEWLINE",
 	"ILLEGAL",
 	"LTEQ",
@@ -76,7 +78,7 @@ const basicEofCode = 1
 const basicErrCode = 2
 const basicInitialStackSize = 16
 
-//line parser/parser.y:167
+//line parser/parser.y:175
 
 var TokenTypes = map[string]int{
 	"NUMBER":  NUMBER,
@@ -86,6 +88,7 @@ var TokenTypes = map[string]int{
 	"NEWLINE": NEWLINE,
 	"ILLEGAL": ILLEGAL,
 	"IDENT":   IDENT,
+	"LET":     LET,
 	"LTEQ":    LTEQ,
 	"GTEQ":    GTEQ,
 	"NOTEQ":   NOTEQ,
@@ -138,59 +141,62 @@ var basicExca = [...]int8{
 
 const basicPrivate = 57344
 
-const basicLast = 98
+const basicLast = 94
 
 var basicAct = [...]int8{
-	10, 18, 19, 20, 21, 20, 21, 9, 7, 8,
-	5, 17, 30, 31, 32, 4, 6, 3, 2, 33,
-	34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
-	44, 25, 26, 27, 28, 29, 1, 22, 23, 24,
-	18, 19, 20, 21, 0, 0, 45, 25, 26, 27,
-	28, 29, 0, 22, 23, 24, 18, 19, 20, 21,
-	25, 26, 27, 28, 0, 0, 22, 23, 24, 18,
-	19, 20, 21, 25, 26, 27, 14, 15, 16, 22,
-	23, 24, 18, 19, 20, 21, 0, 0, 11, 0,
-	0, 0, 0, 12, 0, 0, 0, 13,
+	12, 29, 30, 31, 32, 33, 37, 26, 27, 28,
+	22, 23, 24, 25, 34, 35, 36, 22, 23, 24,
+	25, 21, 38, 39, 40, 41, 42, 43, 44, 45,
+	46, 47, 48, 49, 50, 24, 25, 20, 52, 29,
+	30, 31, 32, 33, 11, 26, 27, 28, 22, 23,
+	24, 25, 19, 5, 51, 29, 30, 31, 32, 4,
+	6, 26, 27, 28, 22, 23, 24, 25, 29, 30,
+	31, 16, 17, 18, 26, 27, 28, 22, 23, 24,
+	25, 3, 2, 1, 13, 10, 7, 8, 9, 14,
+	0, 0, 0, 15,
 }
 
 var basicPact = [...]int16{
-	-1000, -1000, 6, -1000, -1000, 1, -2, 72, 7, -1000,
-	36, 72, 72, 72, -1000, -1000, -1000, -1000, 72, 72,
-	72, 72, 72, 72, 72, 72, 72, 72, 72, 72,
-	62, -1000, 20, -17, -17, -1000, -1000, -19, -19, -19,
-	-19, -19, -19, 62, 49, -1000,
+	-1000, -1000, 49, -1000, -1000, 79, 34, 67, 48, 31,
+	3, -1000, -11, 67, 67, 67, -1000, -1000, -1000, -1000,
+	-12, 67, 67, 67, 67, 67, 67, 67, 67, 67,
+	67, 67, 67, 67, 56, -1000, 27, 67, -11, 12,
+	12, -1000, -1000, -4, -4, -4, -4, -4, -4, 56,
+	43, -1000, -11,
 }
 
 var basicPgo = [...]int8{
-	0, 36, 18, 17, 16, 0,
+	0, 83, 82, 81, 60, 0,
 }
 
 var basicR1 = [...]int8{
-	0, 1, 2, 2, 3, 3, 3, 4, 4, 5,
-	5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
-	5, 5, 5, 5, 5, 5, 5,
+	0, 1, 2, 2, 3, 3, 3, 4, 4, 4,
+	4, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+	5, 5, 5, 5, 5, 5, 5, 5, 5,
 }
 
 var basicR2 = [...]int8{
-	0, 1, 0, 2, 1, 3, 2, 2, 2, 3,
+	0, 1, 0, 2, 1, 3, 2, 2, 2, 4,
 	3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-	3, 2, 2, 3, 1, 1, 1,
+	3, 3, 3, 2, 2, 3, 1, 1, 1,
 }
 
 var basicChk = [...]int16{
-	-1000, -1, -2, -3, 9, 4, -4, 7, 8, 9,
-	-5, 16, 21, 25, 4, 5, 6, 4, 20, 21,
-	22, 23, 17, 18, 19, 11, 12, 13, 14, 15,
+	-1000, -1, -2, -3, 10, 4, -4, 7, 8, 9,
+	6, 10, -5, 17, 22, 26, 4, 5, 6, 4,
+	6, 18, 21, 22, 23, 24, 18, 19, 20, 12,
+	13, 14, 15, 16, -5, -5, -5, 18, -5, -5,
 	-5, -5, -5, -5, -5, -5, -5, -5, -5, -5,
-	-5, -5, -5, -5, -5, 26,
+	-5, 27, -5,
 }
 
 var basicDef = [...]int8{
-	2, -2, 1, 3, 4, 0, 6, 0, 0, 5,
-	7, 0, 0, 0, 24, 25, 26, 8, 0, 0,
+	2, -2, 1, 3, 4, 0, 6, 0, 0, 0,
+	0, 5, 7, 0, 0, 0, 26, 27, 28, 8,
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-	21, 22, 0, 9, 10, 11, 12, 13, 14, 15,
-	16, 17, 18, 19, 20, 23,
+	0, 0, 0, 0, 23, 24, 0, 0, 10, 11,
+	12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+	22, 25, 9,
 }
 
 var basicTok1 = [...]int8{
@@ -198,14 +204,14 @@ var basicTok1 = [...]int8{
 	3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
 	3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
 	3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-	25, 26, 22, 20, 3, 21, 3, 23, 3, 3,
+	26, 27, 23, 21, 3, 22, 3, 24, 3, 3,
 	3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-	18, 17, 19,
+	19, 18, 20,
 }
 
 var basicTok2 = [...]int8{
 	2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-	12, 13, 14, 15, 16, 24,
+	12, 13, 14, 15, 16, 17, 25,
 }
 
 var basicTok3 = [...]int8{
@@ -602,110 +608,122 @@ basicdefault:
 			basicVAL.stmt = &GotoStatement{Target: int(basicDollar[2].num)}
 		}
 	case 9:
-		basicDollar = basicS[basicpt-3 : basicpt+1]
-//line parser/parser.y:94
+		basicDollar = basicS[basicpt-4 : basicpt+1]
+//line parser/parser.y:91
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "+", Right: basicDollar[3].expr}
+			basicVAL.stmt = &LetStatement{Variable: basicDollar[2].str, Value: basicDollar[4].expr}
 		}
 	case 10:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
-//line parser/parser.y:98
+//line parser/parser.y:95
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "-", Right: basicDollar[3].expr}
+			basicVAL.stmt = &LetStatement{Variable: basicDollar[1].str, Value: basicDollar[3].expr}
 		}
 	case 11:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:102
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "*", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "+", Right: basicDollar[3].expr}
 		}
 	case 12:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:106
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "/", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "-", Right: basicDollar[3].expr}
 		}
 	case 13:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:110
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "=", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "*", Right: basicDollar[3].expr}
 		}
 	case 14:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:114
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "<", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "/", Right: basicDollar[3].expr}
 		}
 	case 15:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:118
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: ">", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "=", Right: basicDollar[3].expr}
 		}
 	case 16:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:122
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "<=", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "<", Right: basicDollar[3].expr}
 		}
 	case 17:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:126
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: ">=", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: ">", Right: basicDollar[3].expr}
 		}
 	case 18:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:130
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "<>", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "<=", Right: basicDollar[3].expr}
 		}
 	case 19:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:134
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "AND", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: ">=", Right: basicDollar[3].expr}
 		}
 	case 20:
 		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:138
 		{
-			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "OR", Right: basicDollar[3].expr}
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "<>", Right: basicDollar[3].expr}
 		}
 	case 21:
-		basicDollar = basicS[basicpt-2 : basicpt+1]
+		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:142
+		{
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "AND", Right: basicDollar[3].expr}
+		}
+	case 22:
+		basicDollar = basicS[basicpt-3 : basicpt+1]
+//line parser/parser.y:146
+		{
+			basicVAL.expr = &BinaryExpression{Left: basicDollar[1].expr, Operator: "OR", Right: basicDollar[3].expr}
+		}
+	case 23:
+		basicDollar = basicS[basicpt-2 : basicpt+1]
+//line parser/parser.y:150
 		{
 			basicVAL.expr = &UnaryExpression{Operator: "NOT", Operand: basicDollar[2].expr}
 		}
-	case 22:
+	case 24:
 		basicDollar = basicS[basicpt-2 : basicpt+1]
-//line parser/parser.y:146
+//line parser/parser.y:154
 		{
 			basicVAL.expr = &UnaryExpression{Operator: "-", Operand: basicDollar[2].expr}
 		}
-	case 23:
-		basicDollar = basicS[basicpt-3 : basicpt+1]
-//line parser/parser.y:150
-		{
-			basicVAL.expr = basicDollar[2].expr
-		}
-	case 24:
-		basicDollar = basicS[basicpt-1 : basicpt+1]
-//line parser/parser.y:154
-		{
-			basicVAL.expr = &NumberLiteral{Value: basicDollar[1].num}
-		}
 	case 25:
-		basicDollar = basicS[basicpt-1 : basicpt+1]
+		basicDollar = basicS[basicpt-3 : basicpt+1]
 //line parser/parser.y:158
 		{
-			basicVAL.expr = &StringLiteral{Value: basicDollar[1].str}
+			basicVAL.expr = basicDollar[2].expr
 		}
 	case 26:
 		basicDollar = basicS[basicpt-1 : basicpt+1]
 //line parser/parser.y:162
+		{
+			basicVAL.expr = &NumberLiteral{Value: basicDollar[1].num}
+		}
+	case 27:
+		basicDollar = basicS[basicpt-1 : basicpt+1]
+//line parser/parser.y:166
+		{
+			basicVAL.expr = &StringLiteral{Value: basicDollar[1].str}
+		}
+	case 28:
+		basicDollar = basicS[basicpt-1 : basicpt+1]
+//line parser/parser.y:170
 		{
 			basicVAL.expr = &VariableExpression{Name: basicDollar[1].str}
 		}

@@ -48,6 +48,15 @@ type GotoStatement struct {
 func (s *GotoStatement) nodeType() string  { return "Goto" }
 func (s *GotoStatement) statementNode()    {}
 
+// LetStatement: LET var = expr (or implicit: var = expr)
+type LetStatement struct {
+	Variable string
+	Value    Expression
+}
+
+func (s *LetStatement) nodeType() string  { return "Let" }
+func (s *LetStatement) statementNode()    {}
+
 // StringLiteral: "hello world"
 type StringLiteral struct {
 	Value string

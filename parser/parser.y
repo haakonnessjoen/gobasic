@@ -21,7 +21,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO NEWLINE ILLEGAL
+%token PRINT GOTO LET NEWLINE ILLEGAL
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 
@@ -86,6 +86,14 @@ statement:
 	| GOTO NUMBER
 	{
 		$$ = &GotoStatement{Target: int($2)}
+	}
+	| LET IDENT '=' expression
+	{
+		$$ = &LetStatement{Variable: $2, Value: $4}
+	}
+	| IDENT '=' expression
+	{
+		$$ = &LetStatement{Variable: $1, Value: $3}
 	}
 	;
 
@@ -174,6 +182,7 @@ var TokenTypes = map[string]int{
 	"NEWLINE": NEWLINE,
 	"ILLEGAL": ILLEGAL,
 	"IDENT":   IDENT,
+	"LET":    LET,
 	"LTEQ":   LTEQ,
 	"GTEQ":   GTEQ,
 	"NOTEQ":  NOTEQ,

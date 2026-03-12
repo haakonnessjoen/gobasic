@@ -101,6 +101,24 @@ func TestStringConcat(t *testing.T) {
 	}
 }
 
+func TestLetAndPrint(t *testing.T) {
+	tests := []struct {
+		source string
+		want   string
+	}{
+		{"10 LET X = 42\n20 PRINT X\n", "42\n"},
+		{"10 LET X = 10\n20 LET X = X + 5\n30 PRINT X\n", "15\n"},
+		{"10 X = 7\n20 PRINT X\n", "7\n"}, // implicit LET
+		{"10 LET A = 3\n20 LET B = 4\n30 PRINT A + B\n", "7\n"},
+	}
+	for _, tt := range tests {
+		out := runProgram(t, tt.source, 100)
+		if out != tt.want {
+			t.Errorf("source %q: got %q, want %q", tt.source, out, tt.want)
+		}
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {

@@ -94,6 +94,14 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		interp.pc = idx
 		return true, nil
 
+	case *parser.LetStatement:
+		val, err := interp.evalExpression(s.Value)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		interp.vars[s.Variable] = val
+		return false, nil
+
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)
 	}
