@@ -21,7 +21,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 
@@ -127,6 +127,18 @@ statement:
 	{
 		$$ = &NextStatement{Variable: $2}
 	}
+	| GOSUB NUMBER
+	{
+		$$ = &GosubStatement{Target: int($2)}
+	}
+	| RETURN
+	{
+		$$ = &ReturnStatement{}
+	}
+	| END
+	{
+		$$ = &EndStatement{}
+	}
 	;
 
 expression:
@@ -228,7 +240,10 @@ var TokenTypes = map[string]int{
 	"FOR":  FOR,
 	"TO":   TO,
 	"STEP": STEP,
-	"NEXT": NEXT,
+	"NEXT":   NEXT,
+	"GOSUB":  GOSUB,
+	"RETURN": RETURN,
+	"END":    END,
 }
 
 type basicLex struct {

@@ -241,6 +241,45 @@ func TestForNext(t *testing.T) {
 	}
 }
 
+func TestGosubReturn(t *testing.T) {
+	source := `10 PRINT "start"
+20 GOSUB 100
+30 PRINT "back"
+40 END
+100 PRINT "sub"
+110 RETURN
+`
+	out := runProgram(t, source, 1000)
+	if out != "start\nsub\nback\n" {
+		t.Errorf("got %q, want %q", out, "start\nsub\nback\n")
+	}
+}
+
+func TestNestedGosub(t *testing.T) {
+	source := `10 GOSUB 100
+20 PRINT "done"
+30 END
+100 PRINT "A"
+110 GOSUB 200
+120 PRINT "A2"
+130 RETURN
+200 PRINT "B"
+210 RETURN
+`
+	out := runProgram(t, source, 1000)
+	if out != "A\nB\nA2\ndone\n" {
+		t.Errorf("got %q, want %q", out, "A\nB\nA2\ndone\n")
+	}
+}
+
+func TestEnd(t *testing.T) {
+	source := "10 PRINT \"hello\"\n20 END\n30 PRINT \"unreachable\"\n"
+	out := runProgram(t, source, 100)
+	if out != "hello\n" {
+		t.Errorf("got %q, want %q", out, "hello\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {

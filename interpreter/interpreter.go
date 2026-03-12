@@ -27,8 +27,9 @@ type Interpreter struct {
 	output   io.Writer
 	input    io.Reader
 	scanner  *bufio.Scanner
-	vars     map[string]Value
-	forStack []forFrame
+	vars      map[string]Value
+	forStack  []forFrame
+	callStack []int
 }
 
 func New(program *parser.Program) *Interpreter {
@@ -220,6 +221,28 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 			interp.vars[s.Variable] = NumValue(val)
 		}
 		return false, nil
+
+	case *parser.GosubStatement:
+		idx := interp.findLineIndex(s.Target)
+		if idx < 0 {
+			return false, fmt.Errorf("line %d: GOSUB target %d not found", lineNum, s.Target)
+		}
+		interp.callStack = append(interp.callStack, interp.pc+1)
+		interp.pc = idx
+		return true, nil
+
+	case *parser.ReturnStatement:
+		if len(interp.callStack) == 0 {
+			return false, fmt.Errorf("line %d: RETURN without GOSUB", lineNum)
+		}
+		returnPC := interp.callStack[len(interp.callStack)-1]
+		interp.callStack = interp.callStack[:len(interp.callStack)-1]
+		interp.pc = returnPC
+		return true, nil
+
+	case *parser.EndStatement:
+		interp.pc = len(interp.order) // jump past end
+		return true, nil
 
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)

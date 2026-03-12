@@ -134,3 +134,23 @@ type NextStatement struct {
 
 func (s *NextStatement) nodeType() string  { return "Next" }
 func (s *NextStatement) statementNode()    {}
+
+// GosubStatement: GOSUB linenum
+type GosubStatement struct {
+	Target int
+}
+
+func (s *GosubStatement) nodeType() string  { return "Gosub" }
+func (s *GosubStatement) statementNode()    {}
+
+// ReturnStatement: RETURN
+type ReturnStatement struct{}
+
+func (s *ReturnStatement) nodeType() string  { return "Return" }
+func (s *ReturnStatement) statementNode()    {}
+
+// EndStatement: END
+type EndStatement struct{}
+
+func (s *EndStatement) nodeType() string  { return "End" }
+func (s *EndStatement) statementNode()    {}
