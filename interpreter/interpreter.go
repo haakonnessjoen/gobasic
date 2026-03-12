@@ -12,6 +12,11 @@ import (
 	"gobasic/parser"
 )
 
+type BasicArray struct {
+	Dims []int
+	Data []Value
+}
+
 type forFrame struct {
 	variable string
 	end      float64
@@ -28,6 +33,7 @@ type Interpreter struct {
 	input    io.Reader
 	scanner  *bufio.Scanner
 	vars      map[string]Value
+	arrays    map[string]*BasicArray
 	forStack  []forFrame
 	callStack []int
 	col       int
@@ -42,6 +48,7 @@ func New(program *parser.Program) *Interpreter {
 		output:  os.Stdout,
 		input:   os.Stdin,
 		vars:    make(map[string]Value),
+		arrays:  make(map[string]*BasicArray),
 	}
 
 	for _, line := range program.Lines {
@@ -308,6 +315,38 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		interp.dataPtr = 0
 		return false, nil
 
+	case *parser.DimStatement:
+		for _, decl := range s.Arrays {
+			dims := make([]int, len(decl.Dimensions))
+			for i, expr := range decl.Dimensions {
+				val, err := interp.evalExpression(expr)
+				if err != nil {
+					return false, fmt.Errorf("line %d: %w", lineNum, err)
+				}
+				dims[i] = int(val.NumVal)
+			}
+			interp.dimArray(decl.Name, dims)
+		}
+		return false, nil
+
+	case *parser.ArrayAssignStatement:
+		indices := make([]int, len(s.Indices))
+		for i, expr := range s.Indices {
+			val, err := interp.evalExpression(expr)
+			if err != nil {
+				return false, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			indices[i] = int(val.NumVal)
+		}
+		val, err := interp.evalExpression(s.Value)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		if err := interp.setArray(s.Name, indices, val); err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		return false, nil
+
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)
 	}
@@ -328,6 +367,16 @@ func (interp *Interpreter) evalExpression(expr parser.Expression) (Value, error)
 		return interp.evalBinary(e)
 	case *parser.UnaryExpression:
 		return interp.evalUnary(e)
+	case *parser.ArrayAccessExpression:
+		indices := make([]int, len(e.Indices))
+		for i, expr := range e.Indices {
+			val, err := interp.evalExpression(expr)
+			if err != nil {
+				return Value{}, err
+			}
+			indices[i] = int(val.NumVal)
+		}
+		return interp.getArray(e.Name, indices)
 	default:
 		return Value{}, fmt.Errorf("unknown expression type")
 	}
@@ -441,6 +490,65 @@ func boolVal(b bool) Value {
 		return NumValue(-1)
 	}
 	return NumValue(0)
+}
+
+func (interp *Interpreter) dimArray(name string, dims []int) *BasicArray {
+	size := 1
+	for _, d := range dims {
+		size *= (d + 1)
+	}
+	arr := &BasicArray{Dims: dims, Data: make([]Value, size)}
+	interp.arrays[name] = arr
+	return arr
+}
+
+func (interp *Interpreter) getArray(name string, indices []int) (Value, error) {
+	arr, ok := interp.arrays[name]
+	if !ok {
+		dims := make([]int, len(indices))
+		for i := range dims {
+			dims[i] = 10
+		}
+		arr = interp.dimArray(name, dims)
+	}
+	idx, err := flatIndex(arr, indices)
+	if err != nil {
+		return Value{}, err
+	}
+	return arr.Data[idx], nil
+}
+
+func (interp *Interpreter) setArray(name string, indices []int, val Value) error {
+	arr, ok := interp.arrays[name]
+	if !ok {
+		dims := make([]int, len(indices))
+		for i := range dims {
+			dims[i] = 10
+		}
+		arr = interp.dimArray(name, dims)
+	}
+	idx, err := flatIndex(arr, indices)
+	if err != nil {
+		return err
+	}
+	arr.Data[idx] = val
+	return nil
+}
+
+func flatIndex(arr *BasicArray, indices []int) (int, error) {
+	if len(indices) != len(arr.Dims) {
+		return 0, fmt.Errorf("wrong number of dimensions: got %d, want %d", len(indices), len(arr.Dims))
+	}
+	idx := 0
+	multiplier := 1
+	for i := len(indices) - 1; i >= 0; i-- {
+		if indices[i] < 0 || indices[i] > arr.Dims[i] {
+			return 0, fmt.Errorf("subscript out of range: %d (max %d)", indices[i], arr.Dims[i])
+		}
+		idx += indices[i] * multiplier
+		multiplier *= (arr.Dims[i] + 1)
+	}
+	return idx, nil
 }
 
 func (interp *Interpreter) findLineIndex(lineNum int) int {

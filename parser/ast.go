@@ -188,3 +188,32 @@ type RestoreStatement struct{}
 
 func (s *RestoreStatement) nodeType() string { return "Restore" }
 func (s *RestoreStatement) statementNode()   {}
+
+// DimStatement: DIM A(10), B(3,4)
+type DimStatement struct {
+	Arrays []ArrayDecl
+}
+func (s *DimStatement) nodeType() string { return "Dim" }
+func (s *DimStatement) statementNode()   {}
+
+type ArrayDecl struct {
+	Name       string
+	Dimensions []Expression
+}
+
+// ArrayAccessExpression: A(I) or M(I,J) — also used for function calls
+type ArrayAccessExpression struct {
+	Name    string
+	Indices []Expression
+}
+func (e *ArrayAccessExpression) nodeType() string { return "ArrayAccess" }
+func (e *ArrayAccessExpression) expressionNode()  {}
+
+// ArrayAssignStatement: A(I) = expr
+type ArrayAssignStatement struct {
+	Name    string
+	Indices []Expression
+	Value   Expression
+}
+func (s *ArrayAssignStatement) nodeType() string { return "ArrayAssign" }
+func (s *ArrayAssignStatement) statementNode()   {}

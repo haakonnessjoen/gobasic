@@ -19,13 +19,15 @@ var result *Program
 	program    *Program
 	printitems []PrintItem
 	printitem  PrintItem
-	idents  []string
-	exprs   []Expression
+	idents     []string
+	exprs      []Expression
+	arraydecls []ArrayDecl
+	arraydecl  ArrayDecl
 }
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 
@@ -46,6 +48,8 @@ var result *Program
 %type <printitem>  print_item
 %type <idents> ident_list
 %type <exprs>  expr_list
+%type <arraydecls> dim_list
+%type <arraydecl>  dim_item
 
 %%
 
@@ -167,6 +171,18 @@ statement:
 	{
 		$$ = &RestoreStatement{}
 	}
+	| DIM dim_list
+	{
+		$$ = &DimStatement{Arrays: $2}
+	}
+	| LET IDENT '(' expr_list ')' '=' expression
+	{
+		$$ = &ArrayAssignStatement{Name: $2, Indices: $4, Value: $7}
+	}
+	| IDENT '(' expr_list ')' '=' expression
+	{
+		$$ = &ArrayAssignStatement{Name: $1, Indices: $3, Value: $6}
+	}
 	;
 
 print_list:
@@ -222,6 +238,24 @@ expr_list:
 	| expr_list ',' expression
 	{
 		$$ = append($1, $3)
+	}
+	;
+
+dim_list:
+	dim_item
+	{
+		$$ = []ArrayDecl{$1}
+	}
+	| dim_list ',' dim_item
+	{
+		$$ = append($1, $3)
+	}
+	;
+
+dim_item:
+	IDENT '(' expr_list ')'
+	{
+		$$ = ArrayDecl{Name: $1, Dimensions: $3}
 	}
 	;
 
@@ -298,6 +332,10 @@ expression:
 	{
 		$$ = &VariableExpression{Name: $1}
 	}
+	| IDENT '(' expr_list ')'
+	{
+		$$ = &ArrayAccessExpression{Name: $1, Indices: $3}
+	}
 	;
 
 %%
@@ -332,6 +370,7 @@ var TokenTypes = map[string]int{
 	"READ":    READ,
 	"DATA":    DATA,
 	"RESTORE": RESTORE,
+	"DIM":     DIM,
 }
 
 type basicLex struct {

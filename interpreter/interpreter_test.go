@@ -403,6 +403,43 @@ func TestReadOutOfData(t *testing.T) {
 	}
 }
 
+func TestDimArray(t *testing.T) {
+	out := runProgram(t, "10 DIM A(5)\n20 A(3) = 42\n30 PRINT A(3)\n", 100)
+	if out != "42\n" {
+		t.Errorf("got %q, want %q", out, "42\n")
+	}
+}
+
+func TestArray2D(t *testing.T) {
+	out := runProgram(t, "10 DIM M(2,2)\n20 M(1,1) = 99\n30 PRINT M(1,1)\n", 100)
+	if out != "99\n" {
+		t.Errorf("got %q, want %q", out, "99\n")
+	}
+}
+
+func TestArrayForLoop(t *testing.T) {
+	source := "10 DIM A(5)\n20 FOR I=1 TO 5\n30 A(I) = I*I\n40 NEXT I\n50 PRINT A(3)\n"
+	out := runProgram(t, source, 1000)
+	if out != "9\n" {
+		t.Errorf("got %q, want %q", out, "9\n")
+	}
+}
+
+func TestArrayAutoDim(t *testing.T) {
+	out := runProgram(t, "10 A(5) = 42\n20 PRINT A(5)\n", 100)
+	if out != "42\n" {
+		t.Errorf("got %q, want %q", out, "42\n")
+	}
+}
+
+func TestStringArray(t *testing.T) {
+	source := "10 DIM N$(3)\n20 N$(1) = \"hello\"\n30 PRINT N$(1)\n"
+	out := runProgram(t, source, 100)
+	if out != "hello\n" {
+		t.Errorf("got %q, want %q", out, "hello\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {
