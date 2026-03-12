@@ -28,7 +28,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 
@@ -200,6 +200,14 @@ statement:
 	| WEND
 	{
 		$$ = &WendStatement{}
+	}
+	| DEF IDENT '(' ident_list ')' '=' expression
+	{
+		$$ = &DefFnStatement{Name: $2, Params: $4, Body: $7}
+	}
+	| DEF IDENT '=' expression
+	{
+		$$ = &DefFnStatement{Name: $2, Body: $4}
 	}
 	;
 
@@ -403,6 +411,7 @@ var TokenTypes = map[string]int{
 	"ON":      ON,
 	"WHILE": WHILE,
 	"WEND":  WEND,
+	"DEF":   DEF,
 }
 
 type basicLex struct {

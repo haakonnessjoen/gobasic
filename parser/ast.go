@@ -245,3 +245,12 @@ func (s *WhileStatement) statementNode()   {}
 type WendStatement struct{}
 func (s *WendStatement) nodeType() string { return "Wend" }
 func (s *WendStatement) statementNode()   {}
+
+// DefFnStatement: DEF FNname(params) = expression
+type DefFnStatement struct {
+	Name   string     // e.g., "FNSQUARE"
+	Params []string   // parameter names
+	Body   Expression // single expression
+}
+func (s *DefFnStatement) nodeType() string { return "DefFn" }
+func (s *DefFnStatement) statementNode()   {}

@@ -38,6 +38,7 @@ type Interpreter struct {
 	scanner  *bufio.Scanner
 	vars      map[string]Value
 	arrays    map[string]*BasicArray
+	fns       map[string]*parser.DefFnStatement
 	forStack   []forFrame
 	whileStack []whileFrame
 	callStack  []int
@@ -54,6 +55,7 @@ func New(program *parser.Program) *Interpreter {
 		input:   os.Stdin,
 		vars:    make(map[string]Value),
 		arrays:  make(map[string]*BasicArray),
+		fns:     make(map[string]*parser.DefFnStatement),
 	}
 
 	for _, line := range program.Lines {
@@ -413,6 +415,10 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		}
 		return false, fmt.Errorf("line %d: WHILE without WEND", lineNum)
 
+	case *parser.DefFnStatement:
+		interp.fns[s.Name] = s
+		return false, nil
+
 	case *parser.WendStatement:
 		if len(interp.whileStack) == 0 {
 			return false, fmt.Errorf("line %d: WEND without WHILE", lineNum)
@@ -434,6 +440,11 @@ func (interp *Interpreter) evalExpression(expr parser.Expression) (Value, error)
 	case *parser.NumberLiteral:
 		return NumValue(e.Value), nil
 	case *parser.VariableExpression:
+		if strings.HasPrefix(e.Name, "FN") {
+			if fn, ok := interp.fns[e.Name]; ok {
+				return interp.callUserFunc(fn, nil)
+			}
+		}
 		if val, ok := interp.vars[e.Name]; ok {
 			return val, nil
 		}
@@ -443,6 +454,14 @@ func (interp *Interpreter) evalExpression(expr parser.Expression) (Value, error)
 	case *parser.UnaryExpression:
 		return interp.evalUnary(e)
 	case *parser.ArrayAccessExpression:
+		// Check user-defined functions (FN prefix)
+		if strings.HasPrefix(e.Name, "FN") {
+			if fn, ok := interp.fns[e.Name]; ok {
+				return interp.callUserFunc(fn, e.Indices)
+			}
+			return Value{}, fmt.Errorf("undefined function: %s", e.Name)
+		}
+		// Otherwise array access
 		indices := make([]int, len(e.Indices))
 		for i, expr := range e.Indices {
 			val, err := interp.evalExpression(expr)
@@ -633,4 +652,38 @@ func (interp *Interpreter) findLineIndex(lineNum int) int {
 		}
 	}
 	return -1
+}
+
+func (interp *Interpreter) callUserFunc(fn *parser.DefFnStatement, args []parser.Expression) (Value, error) {
+	if len(args) != len(fn.Params) {
+		return Value{}, fmt.Errorf("%s: expected %d args, got %d", fn.Name, len(fn.Params), len(args))
+	}
+	// Evaluate arguments
+	argVals := make([]Value, len(args))
+	for i, arg := range args {
+		val, err := interp.evalExpression(arg)
+		if err != nil {
+			return Value{}, err
+		}
+		argVals[i] = val
+	}
+	// Save old param values, set params
+	saved := make(map[string]Value)
+	for i, param := range fn.Params {
+		if old, ok := interp.vars[param]; ok {
+			saved[param] = old
+		}
+		interp.vars[param] = argVals[i]
+	}
+	// Evaluate body
+	result, err := interp.evalExpression(fn.Body)
+	// Restore old values
+	for _, param := range fn.Params {
+		if old, ok := saved[param]; ok {
+			interp.vars[param] = old
+		} else {
+			delete(interp.vars, param)
+		}
+	}
+	return result, err
 }

@@ -488,6 +488,27 @@ func TestWhileNested(t *testing.T) {
 	}
 }
 
+func TestDefFnSingleParam(t *testing.T) {
+	out := runProgram(t, "10 DEF FNSQ(X) = X * X\n20 PRINT FNSQ(5)\n", 100)
+	if out != "25\n" {
+		t.Errorf("got %q, want %q", out, "25\n")
+	}
+}
+
+func TestDefFnMultipleParams(t *testing.T) {
+	out := runProgram(t, "10 DEF FNADD(A,B) = A + B\n20 PRINT FNADD(3, 4)\n", 100)
+	if out != "7\n" {
+		t.Errorf("got %q, want %q", out, "7\n")
+	}
+}
+
+func TestDefFnNoParams(t *testing.T) {
+	out := runProgram(t, "10 X = 42\n20 DEF FNGETX = X\n30 PRINT FNGETX\n", 100)
+	if out != "42\n" {
+		t.Errorf("got %q, want %q", out, "42\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {
