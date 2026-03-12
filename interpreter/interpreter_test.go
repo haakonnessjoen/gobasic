@@ -119,6 +119,22 @@ func TestLetAndPrint(t *testing.T) {
 	}
 }
 
+func TestStringVariables(t *testing.T) {
+	tests := []struct {
+		source string
+		want   string
+	}{
+		{`10 LET A$ = "Hello"` + "\n" + `20 PRINT A$` + "\n", "Hello\n"},
+		{`10 A$ = "Hello"` + "\n" + `20 B$ = " world"` + "\n" + `30 PRINT A$ + B$` + "\n", "Hello world\n"},
+	}
+	for _, tt := range tests {
+		out := runProgram(t, tt.source, 100)
+		if out != tt.want {
+			t.Errorf("source %q: got %q, want %q", tt.source, out, tt.want)
+		}
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {

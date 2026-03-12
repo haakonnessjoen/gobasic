@@ -119,3 +119,11 @@ func TestLexCaseInsensitive(t *testing.T) {
 		t.Errorf("got (%d, %q), want (3, \"PRINT\")", tok, lit)
 	}
 }
+
+func TestLexStringVariable(t *testing.T) {
+	l := New(`A$ = "hello"`)
+	tok, lit := l.NextToken(testTokenTypes)
+	if tok != 7 || lit != "A$" { // IDENT = 7
+		t.Errorf("got (%d, %q), want (7, \"A$\")", tok, lit)
+	}
+}

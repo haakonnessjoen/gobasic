@@ -161,6 +161,10 @@ func (l *Lexer) scanWord(tokenTypes map[string]int) (int, string) {
 	for unicode.IsLetter(l.peek()) || unicode.IsDigit(l.peek()) {
 		sb.WriteRune(l.next())
 	}
+	// Include $ suffix for string variables (BASIC-80 convention)
+	if l.peek() == '$' {
+		sb.WriteRune(l.next())
+	}
 	word := strings.ToUpper(sb.String())
 
 	// Check if it's a keyword
