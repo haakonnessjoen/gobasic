@@ -31,13 +31,16 @@ var result *Program
 %token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
+%token MOD
 
 %left OR
 %left AND
 %right NOT
 %left '=' '<' '>' LTEQ GTEQ NOTEQ
 %left '+' '-'
-%left '*' '/'
+%left MOD
+%left '*' '/' '\\'
+%right '^'
 %right UMINUS
 
 %type <program> program
@@ -313,6 +316,18 @@ expression:
 	{
 		$$ = &BinaryExpression{Left: $1, Operator: "/", Right: $3}
 	}
+	| expression '^' expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "^", Right: $3}
+	}
+	| expression '\\' expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "\\", Right: $3}
+	}
+	| expression MOD expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "MOD", Right: $3}
+	}
 	| expression '=' expression
 	{
 		$$ = &BinaryExpression{Left: $1, Operator: "=", Right: $3}
@@ -412,6 +427,7 @@ var TokenTypes = map[string]int{
 	"WHILE": WHILE,
 	"WEND":  WEND,
 	"DEF":   DEF,
+	"MOD":   MOD,
 }
 
 type basicLex struct {

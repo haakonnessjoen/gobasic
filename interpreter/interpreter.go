@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -416,6 +417,9 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		return false, fmt.Errorf("line %d: WHILE without WEND", lineNum)
 
 	case *parser.DefFnStatement:
+		if !strings.HasPrefix(s.Name, "FN") {
+			return false, fmt.Errorf("line %d: DEF function name must start with FN", lineNum)
+		}
 		interp.fns[s.Name] = s
 		return false, nil
 
@@ -444,6 +448,7 @@ func (interp *Interpreter) evalExpression(expr parser.Expression) (Value, error)
 			if fn, ok := interp.fns[e.Name]; ok {
 				return interp.callUserFunc(fn, nil)
 			}
+			return Value{}, fmt.Errorf("undefined function: %s", e.Name)
 		}
 		if val, ok := interp.vars[e.Name]; ok {
 			return val, nil
@@ -538,6 +543,18 @@ func (interp *Interpreter) evalBinary(e *parser.BinaryExpression) (Value, error)
 			return Value{}, fmt.Errorf("division by zero")
 		}
 		return NumValue(l / r), nil
+	case "^":
+		return NumValue(math.Pow(l, r)), nil
+	case "\\":
+		if int(r) == 0 {
+			return Value{}, fmt.Errorf("division by zero")
+		}
+		return NumValue(float64(int(l) / int(r))), nil
+	case "MOD":
+		if int(r) == 0 {
+			return Value{}, fmt.Errorf("division by zero")
+		}
+		return NumValue(float64(int(l) % int(r))), nil
 	case "=":
 		return boolVal(l == r), nil
 	case "<>":

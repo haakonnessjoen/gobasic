@@ -115,7 +115,7 @@ func (l *Lexer) NextToken(tokenTypes map[string]int) (int, string) {
 
 	// Single-char operators (return ASCII value directly — standard yacc convention)
 	switch ch {
-	case '+', '-', '*', '/', '(', ')', '=', ',', ';':
+	case '+', '-', '*', '/', '(', ')', '=', ',', ';', '^', '\\':
 		l.next()
 		return int(ch), string(ch)
 	}

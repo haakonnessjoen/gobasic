@@ -509,6 +509,41 @@ func TestDefFnNoParams(t *testing.T) {
 	}
 }
 
+func TestDefFnParamIsolation(t *testing.T) {
+	out := runProgram(t, "10 X = 99\n20 DEF FNSQ(X) = X * X\n30 PRINT FNSQ(5)\n40 PRINT X\n", 100)
+	if out != "25\n99\n" {
+		t.Errorf("got %q, want %q", out, "25\n99\n")
+	}
+}
+
+func TestExponentiation(t *testing.T) {
+	out := runProgram(t, "10 PRINT 2^8\n", 100)
+	if out != "256\n" {
+		t.Errorf("got %q, want %q", out, "256\n")
+	}
+}
+
+func TestExponentiationRightAssociative(t *testing.T) {
+	out := runProgram(t, "10 PRINT 2^3^2\n", 100)
+	if out != "512\n" {
+		t.Errorf("got %q, want %q", out, "512\n")
+	}
+}
+
+func TestIntegerDivision(t *testing.T) {
+	out := runProgram(t, "10 PRINT 7\\2\n", 100)
+	if out != "3\n" {
+		t.Errorf("got %q, want %q", out, "3\n")
+	}
+}
+
+func TestModOperator(t *testing.T) {
+	out := runProgram(t, "10 PRINT 10 MOD 3\n", 100)
+	if out != "1\n" {
+		t.Errorf("got %q, want %q", out, "1\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {
