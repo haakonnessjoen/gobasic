@@ -280,6 +280,36 @@ func TestEnd(t *testing.T) {
 	}
 }
 
+func TestIntegrationCountdown(t *testing.T) {
+	source := `10 LET N = 5
+20 IF N = 0 THEN GOTO 60
+30 PRINT N
+40 LET N = N - 1
+50 GOTO 20
+60 PRINT "Liftoff!"
+`
+	out := runProgram(t, source, 1000)
+	want := "5\n4\n3\n2\n1\nLiftoff!\n"
+	if out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+func TestIntegrationForWithGosub(t *testing.T) {
+	source := `10 FOR I = 1 TO 3
+20 GOSUB 100
+30 NEXT I
+40 END
+100 PRINT I * I
+110 RETURN
+`
+	out := runProgram(t, source, 1000)
+	want := "1\n4\n9\n"
+	if out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {
