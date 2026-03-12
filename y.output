@@ -1,0 +1,116 @@
+
+state 0
+	$accept: .program $end 
+	lines: .    (2)
+
+	.  reduce 2 (src line 42)
+
+	program  goto 1
+	lines  goto 2
+
+state 1
+	$accept:  program.$end 
+
+	$end  accept
+	.  error
+
+
+state 2
+	program:  lines.    (1)
+	lines:  lines.line 
+
+	NUMBER  shift 5
+	NEWLINE  shift 4
+	.  reduce 1 (src line 35)
+
+	line  goto 3
+
+state 3
+	lines:  lines line.    (3)
+
+	.  reduce 3 (src line 47)
+
+
+state 4
+	line:  NEWLINE.    (4)
+
+	.  reduce 4 (src line 57)
+
+
+state 5
+	line:  NUMBER.statement NEWLINE 
+	line:  NUMBER.statement 
+
+	PRINT  shift 7
+	GOTO  shift 8
+	.  error
+
+	statement  goto 6
+
+6: shift/reduce conflict (shift 9(0), red'n 6(0)) on NEWLINE
+state 6
+	line:  NUMBER statement.NEWLINE 
+	line:  NUMBER statement.    (6)
+
+	NEWLINE  shift 9
+	.  reduce 6 (src line 66)
+
+
+state 7
+	statement:  PRINT.expression 
+
+	NUMBER  shift 12
+	STRING  shift 11
+	.  error
+
+	expression  goto 10
+
+state 8
+	statement:  GOTO.NUMBER 
+
+	NUMBER  shift 13
+	.  error
+
+
+state 9
+	line:  NUMBER statement NEWLINE.    (5)
+
+	.  reduce 5 (src line 62)
+
+
+state 10
+	statement:  PRINT expression.    (7)
+
+	.  reduce 7 (src line 72)
+
+
+state 11
+	expression:  STRING.    (9)
+
+	.  reduce 9 (src line 83)
+
+
+state 12
+	expression:  NUMBER.    (10)
+
+	.  reduce 10 (src line 88)
+
+
+state 13
+	statement:  GOTO NUMBER.    (8)
+
+	.  reduce 8 (src line 77)
+
+
+10 terminals, 6 nonterminals
+11 grammar rules, 14/16000 states
+1 shift/reduce, 0 reduce/reduce conflicts reported
+55 working sets used
+memory: parser 4/240000
+0 extra closures
+8 shift entries, 1 exceptions
+5 goto entries
+0 entries saved by goto default
+Optimizer space used: output 13/240000
+13 table entries, 0 zero
+maximum spread: 8, maximum offset: 8

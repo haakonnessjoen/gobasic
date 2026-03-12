@@ -1,0 +1,91 @@
+package interpreter
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"gobasic/parser"
+)
+
+func runProgram(t *testing.T, source string, maxSteps int) string {
+	t.Helper()
+	program, errors := parser.Parse(source)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	if program == nil {
+		t.Fatal("no program produced")
+	}
+
+	var buf bytes.Buffer
+	interp := New(program)
+	interp.SetOutput(&buf)
+	err := interp.RunWithLimit(maxSteps)
+	if err != nil {
+		t.Fatalf("runtime error: %v", err)
+	}
+	return buf.String()
+}
+
+func TestPrintString(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"Hello world\"\n", 100)
+	if out != "Hello world\n" {
+		t.Errorf("got %q, want %q", out, "Hello world\n")
+	}
+}
+
+func TestPrintNumber(t *testing.T) {
+	out := runProgram(t, "10 PRINT 42\n", 100)
+	if out != "42\n" {
+		t.Errorf("got %q, want %q", out, "42\n")
+	}
+}
+
+func TestPrintDecimal(t *testing.T) {
+	out := runProgram(t, "10 PRINT 3.14\n", 100)
+	if out != "3.14\n" {
+		t.Errorf("got %q, want %q", out, "3.14\n")
+	}
+}
+
+func TestGotoLoop(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"Hello\"\n20 GOTO 10\n", 5)
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	// With maxSteps=5, we get 3 prints (print, goto, print, goto, print = 5 steps, 3 prints)
+	// Actually: step1=print, step2=goto, step3=print, step4=goto, step5=print → 3 "Hello"
+	for _, line := range lines {
+		if line != "Hello" {
+			t.Errorf("unexpected output line: %q", line)
+		}
+	}
+	if len(lines) < 2 {
+		t.Errorf("expected at least 2 lines of output from GOTO loop, got %d", len(lines))
+	}
+}
+
+func TestLineOrder(t *testing.T) {
+	// Lines should execute in numeric order regardless of source order
+	out := runProgram(t, "20 PRINT \"second\"\n10 PRINT \"first\"\n", 100)
+	if out != "first\nsecond\n" {
+		t.Errorf("got %q, want %q", out, "first\nsecond\n")
+	}
+}
+
+func TestGotoUndefinedLine(t *testing.T) {
+	program, errors := parser.Parse("10 GOTO 99\n")
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+
+	var buf bytes.Buffer
+	interp := New(program)
+	interp.SetOutput(&buf)
+	err := interp.RunWithLimit(100)
+	if err == nil {
+		t.Fatal("expected error for GOTO to undefined line")
+	}
+	if !strings.Contains(err.Error(), "99") {
+		t.Errorf("error should mention target line 99: %v", err)
+	}
+}

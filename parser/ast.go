@@ -1,0 +1,65 @@
+package parser
+
+// Node is the base interface for all AST nodes.
+type Node interface {
+	nodeType() string
+}
+
+// Statement is an executable BASIC statement.
+type Statement interface {
+	Node
+	statementNode()
+}
+
+// Expression produces a value.
+type Expression interface {
+	Node
+	expressionNode()
+}
+
+// Program is the root AST node — a list of numbered lines.
+type Program struct {
+	Lines []*Line
+}
+
+func (p *Program) nodeType() string { return "Program" }
+
+// Line is a single numbered BASIC line.
+type Line struct {
+	Number    int
+	Statement Statement
+}
+
+func (l *Line) nodeType() string { return "Line" }
+
+// PrintStatement: PRINT expression
+type PrintStatement struct {
+	Value Expression
+}
+
+func (s *PrintStatement) nodeType() string  { return "Print" }
+func (s *PrintStatement) statementNode()    {}
+
+// GotoStatement: GOTO linenumber
+type GotoStatement struct {
+	Target int
+}
+
+func (s *GotoStatement) nodeType() string  { return "Goto" }
+func (s *GotoStatement) statementNode()    {}
+
+// StringLiteral: "hello world"
+type StringLiteral struct {
+	Value string
+}
+
+func (e *StringLiteral) nodeType() string   { return "String" }
+func (e *StringLiteral) expressionNode()    {}
+
+// NumberLiteral: 42 or 3.14
+type NumberLiteral struct {
+	Value float64
+}
+
+func (e *NumberLiteral) nodeType() string   { return "Number" }
+func (e *NumberLiteral) expressionNode()    {}
