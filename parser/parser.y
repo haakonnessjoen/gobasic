@@ -342,6 +342,10 @@ statement:
 	{
 		$$ = &ClsStatement{}
 	}
+	| ERROR expression
+	{
+		$$ = &ErrorStatement{Code: $2}
+	}
 	| ON ERROR GOTO NUMBER
 	{
 		$$ = &OnErrorGotoStatement{Target: int($4)}

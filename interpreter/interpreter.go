@@ -57,6 +57,15 @@ func (e *stopError) Error() string {
 	return fmt.Sprintf("Break in line %d", e.lineNum)
 }
 
+type basicError struct {
+	code    int
+	lineNum int
+}
+
+func (e *basicError) Error() string {
+	return fmt.Sprintf("error %d in line %d", e.code, e.lineNum)
+}
+
 // ChainSignal is returned when a CHAIN statement executes.
 // The caller should load the new program and transfer common variables.
 type ChainSignal struct {
@@ -231,6 +240,11 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 		if err != nil {
 			if _, ok := err.(*stopError); !ok && interp.errorHandler >= 0 {
 				interp.vars["ERL"] = NumValue(float64(step.lineNum))
+				if be, ok := err.(*basicError); ok {
+					interp.vars["ERR"] = NumValue(float64(be.code))
+				} else {
+					interp.vars["ERR"] = NumValue(0)
+				}
 				interp.errorPC = interp.pc
 				interp.pc = interp.errorHandler
 				continue
@@ -607,6 +621,13 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 
 	case *parser.StopStatement:
 		return false, &stopError{lineNum: lineNum}
+
+	case *parser.ErrorStatement:
+		val, err := interp.evalExpression(s.Code)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		return false, &basicError{code: int(val.NumVal), lineNum: lineNum}
 
 	case *parser.SwapStatement:
 		v1 := interp.vars[s.Var1]

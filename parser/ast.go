@@ -284,6 +284,13 @@ type StopStatement struct{}
 func (s *StopStatement) nodeType() string { return "Stop" }
 func (s *StopStatement) statementNode()   {}
 
+// ErrorStatement: ERROR n — trigger a runtime error with code n
+type ErrorStatement struct {
+	Code Expression
+}
+func (s *ErrorStatement) nodeType() string { return "Error" }
+func (s *ErrorStatement) statementNode()   {}
+
 // SwapStatement: SWAP var1, var2
 type SwapStatement struct {
 	Var1 string

@@ -15,7 +15,7 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 - `FOR`/`NEXT`/`STEP`/`TO`
 - `WHILE`/`WEND`
 - `ON...GOTO` / `ON...GOSUB`
-- `ON ERROR GOTO` / `RESUME` / `RESUME NEXT` / `RESUME linenum`
+- `ON ERROR GOTO` / `RESUME` / `RESUME NEXT` / `RESUME linenum` / `ERROR n` / `ERR` / `ERL`
 - `READ` / `DATA` / `RESTORE` (including unquoted DATA strings, array element targets)
 - `DIM` (arrays, multi-dimensional)
 - `DEF FN` (user-defined functions, 0+ params)
@@ -73,7 +73,6 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 - `OPTION BASE 1` — set array lower bound to 1 instead of 0
 - `LPRINT` / `LPOS` — printer output (could map to stderr or file)
 - `LPRINT` / `LPOS` — printer output (could map to stderr or file)
-- `ERR`, `ERROR` statement — error code variable and user-triggered errors
 
 ### Medium Effort
 - `INKEY$` — non-blocking keyboard read (requires terminal raw mode)
