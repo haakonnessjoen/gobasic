@@ -1,0 +1,5 @@
+10 PRINT "=== CHAINED PROGRAM ==="
+20 PRINT "Received SCORE="; SCORE; " for "; NAME$
+30 SCORE = SCORE + 50
+40 PRINT "Updated SCORE="; SCORE
+50 END

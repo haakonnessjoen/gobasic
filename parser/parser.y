@@ -28,7 +28,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT XOR EQV IMP
 %token MOD
@@ -297,6 +297,18 @@ statement:
 	{
 		$$ = &ResumeStatement{Target: int($2)}
 	}
+	| CHAIN expression
+	{
+		$$ = &ChainStatement{Filename: $2}
+	}
+	| CHAIN expression ',' expression
+	{
+		$$ = &ChainStatement{Filename: $2, LineNum: $4}
+	}
+	| COMMON ident_list
+	{
+		$$ = &CommonStatement{Variables: $2}
+	}
 	;
 
 print_list:
@@ -536,6 +548,8 @@ var TokenTypes = map[string]int{
 	"ERROR":     ERROR,
 	"RESUME":    RESUME,
 	"USING":     USING,
+	"CHAIN":     CHAIN,
+	"COMMON":    COMMON,
 }
 
 type basicLex struct {

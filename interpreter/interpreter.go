@@ -55,6 +55,18 @@ func (e *stopError) Error() string {
 	return fmt.Sprintf("Break in line %d", e.lineNum)
 }
 
+// ChainSignal is returned when a CHAIN statement executes.
+// The caller should load the new program and transfer common variables.
+type ChainSignal struct {
+	Filename   string
+	LineNum    int               // 0 = start from beginning
+	CommonVars map[string]Value  // variables declared COMMON
+}
+
+func (e *ChainSignal) Error() string {
+	return "CHAIN " + e.Filename
+}
+
 type Interpreter struct {
 	program  *parser.Program
 	steps    []execStep
@@ -76,6 +88,7 @@ type Interpreter struct {
 	dataPtr   int
 	errorHandler int // step index of ON ERROR GOTO target (-1 = none)
 	errorPC      int // pc where error occurred (for RESUME)
+	commonVars   map[string]bool // variables declared COMMON (survive CHAIN)
 }
 
 func New(program *parser.Program) *Interpreter {
@@ -89,6 +102,7 @@ func New(program *parser.Program) *Interpreter {
 		fns:          make(map[string]*parser.DefFnStatement),
 		rng:          rand.New(rand.NewSource(0)),
 		errorHandler: -1,
+		commonVars:   make(map[string]bool),
 	}
 
 	// Sort lines by number, then flatten compounds into individual steps
@@ -114,6 +128,22 @@ func (interp *Interpreter) SetOutput(w io.Writer) {
 
 func (interp *Interpreter) SetInput(r io.Reader) {
 	interp.input = r
+}
+
+// SetVars pre-loads variables (used to transfer COMMON vars across CHAIN).
+func (interp *Interpreter) SetVars(vars map[string]Value) {
+	for k, v := range vars {
+		interp.vars[k] = v
+	}
+}
+
+// SetStartLine sets the PC to start at a specific line number.
+func (interp *Interpreter) SetStartLine(lineNum int) bool {
+	if idx, ok := interp.lineMap[lineNum]; ok {
+		interp.pc = idx
+		return true
+	}
+	return false
 }
 
 func (interp *Interpreter) flattenStmt(lineNum int, stmt parser.Statement) {
@@ -163,7 +193,6 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 	}
 
 	interp.scanner = bufio.NewScanner(interp.input)
-	interp.pc = 0
 	steps := 0
 
 	// Pre-execution: collect all DATA values
@@ -580,6 +609,38 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 
 	case *parser.PrintUsingStatement:
 		return interp.execPrintUsing(s, lineNum)
+
+	case *parser.CommonStatement:
+		for _, v := range s.Variables {
+			interp.commonVars[v] = true
+		}
+		return false, nil
+
+	case *parser.ChainStatement:
+		fnVal, err := interp.evalExpression(s.Filename)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		lineTarget := 0
+		if s.LineNum != nil {
+			lv, err := interp.evalExpression(s.LineNum)
+			if err != nil {
+				return false, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			lineTarget = int(lv.NumVal)
+		}
+		// Collect COMMON variables to transfer
+		commonVals := make(map[string]Value)
+		for name := range interp.commonVars {
+			if val, ok := interp.vars[name]; ok {
+				commonVals[name] = val
+			}
+		}
+		return false, &ChainSignal{
+			Filename:   fnVal.StrVal,
+			LineNum:    lineTarget,
+			CommonVars: commonVals,
+		}
 
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)

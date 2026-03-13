@@ -2,6 +2,7 @@ package interpreter
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -988,5 +989,126 @@ func TestCompoundGosubReturn(t *testing.T) {
 	out := runProgram(t, src, 200)
 	if out != "correct\n" {
 		t.Errorf("got %q, want %q", out, "correct\n")
+	}
+}
+
+func TestCommonStatement(t *testing.T) {
+	// COMMON just registers variables; verify it doesn't error
+	out := runProgram(t, "10 COMMON X, Y$\n20 X = 42\n30 PRINT X\n", 100)
+	if out != "42\n" {
+		t.Errorf("got %q, want %q", out, "42\n")
+	}
+}
+
+func TestChainSignal(t *testing.T) {
+	src := `10 COMMON X
+20 X = 99
+30 CHAIN "other.bas"
+`
+	program, errors := parser.Parse(src)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	var buf bytes.Buffer
+	interp := New(program)
+	interp.SetOutput(&buf)
+	err := interp.RunWithLimit(100)
+	if err == nil {
+		t.Fatal("expected ChainSignal error")
+	}
+	chain, ok := err.(*ChainSignal)
+	if !ok {
+		t.Fatalf("expected *ChainSignal, got %T: %v", err, err)
+	}
+	if chain.Filename != "other.bas" {
+		t.Errorf("filename: got %q, want %q", chain.Filename, "other.bas")
+	}
+	if chain.CommonVars["X"].NumVal != 99 {
+		t.Errorf("common X: got %v, want 99", chain.CommonVars["X"])
+	}
+}
+
+func TestChainWithLineNum(t *testing.T) {
+	src := `10 CHAIN "other.bas", 100
+`
+	program, errors := parser.Parse(src)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	var buf bytes.Buffer
+	interp := New(program)
+	interp.SetOutput(&buf)
+	err := interp.RunWithLimit(100)
+	chain, ok := err.(*ChainSignal)
+	if !ok {
+		t.Fatalf("expected *ChainSignal, got %T: %v", err, err)
+	}
+	if chain.LineNum != 100 {
+		t.Errorf("linenum: got %d, want 100", chain.LineNum)
+	}
+}
+
+func TestSetVarsAndStartLine(t *testing.T) {
+	src := `10 PRINT "skip"
+20 PRINT "X="; X
+30 END
+`
+	program, errors := parser.Parse(src)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	var buf bytes.Buffer
+	interp := New(program)
+	interp.SetOutput(&buf)
+	interp.SetVars(map[string]Value{"X": NumValue(42)})
+	interp.SetStartLine(20)
+	err := interp.RunWithLimit(100)
+	if err != nil {
+		t.Fatalf("runtime error: %v", err)
+	}
+	if buf.String() != "X=42\n" {
+		t.Errorf("got %q, want %q", buf.String(), "X=42\n")
+	}
+}
+
+func TestPreprocess(t *testing.T) {
+	// Create a temp file to include
+	dir := t.TempDir()
+	subFile := dir + "/sub.bas"
+	os.WriteFile(subFile, []byte("20 PRINT \"from include\"\n"), 0644)
+
+	source := "10 PRINT \"main\"\n%INCLUDE \"" + subFile + "\"\n30 END\n"
+	result, err := parser.Preprocess(source, dir)
+	if err != nil {
+		t.Fatalf("preprocess error: %v", err)
+	}
+	if !strings.Contains(result, "from include") {
+		t.Errorf("expected included content in result, got %q", result)
+	}
+
+	// Verify the preprocessed source parses and runs
+	out := runProgram(t, result, 100)
+	if out != "main\nfrom include\n" {
+		t.Errorf("got %q, want %q", out, "main\nfrom include\n")
+	}
+}
+
+func TestPreprocessCircularInclude(t *testing.T) {
+	dir := t.TempDir()
+	fileA := dir + "/a.bas"
+	fileB := dir + "/b.bas"
+	os.WriteFile(fileA, []byte("%INCLUDE \""+fileB+"\"\n"), 0644)
+	os.WriteFile(fileB, []byte("%INCLUDE \""+fileA+"\"\n"), 0644)
+
+	source, err := os.ReadFile(fileA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = parser.Preprocess(string(source), dir)
+	if err == nil {
+		t.Fatal("expected circular include error")
+	}
+	if !strings.Contains(err.Error(), "circular") {
+		t.Errorf("expected 'circular' in error, got %q", err.Error())
 	}
 }

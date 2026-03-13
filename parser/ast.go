@@ -317,3 +317,18 @@ type PrintUsingStatement struct {
 }
 func (s *PrintUsingStatement) nodeType() string { return "PrintUsing" }
 func (s *PrintUsingStatement) statementNode()   {}
+
+// ChainStatement: CHAIN "filename" [, linenum]
+type ChainStatement struct {
+	Filename Expression
+	LineNum  Expression // nil = start from beginning
+}
+func (s *ChainStatement) nodeType() string { return "Chain" }
+func (s *ChainStatement) statementNode()   {}
+
+// CommonStatement: COMMON var1, var2, var3$
+type CommonStatement struct {
+	Variables []string
+}
+func (s *CommonStatement) nodeType() string { return "Common" }
+func (s *CommonStatement) statementNode()   {}

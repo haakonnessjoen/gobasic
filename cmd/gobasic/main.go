@@ -4,54 +4,110 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"gobasic/interpreter"
 	"gobasic/parser"
 )
 
 func main() {
-	var source []byte
-	var err error
+	var source string
+	var baseDir string
 
 	if len(os.Args) > 1 {
-		source, err = os.ReadFile(os.Args[1])
+		data, err := os.ReadFile(os.Args[1])
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
+		source = string(data)
+		baseDir = filepath.Dir(os.Args[1])
 	} else {
-		source, err = io.ReadAll(os.Stdin)
+		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error reading stdin: %v\n", err)
 			os.Exit(1)
 		}
+		source = string(data)
+		baseDir, _ = os.Getwd()
 	}
 
-	program, errors := parser.Parse(string(source))
-	if len(errors) > 0 {
-		for _, e := range errors {
-			fmt.Fprintf(os.Stderr, "parse error: %s\n", e)
-		}
-		os.Exit(1)
-	}
-	if program == nil {
-		fmt.Fprintln(os.Stderr, "parse error: no program produced")
+	// Preprocess %INCLUDE directives
+	source, err := parser.Preprocess(source, baseDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "preprocess error: %v\n", err)
 		os.Exit(1)
 	}
 
-	interp := interpreter.New(program)
-
-	// If source was read from stdin, INPUT needs a separate reader.
-	// Try /dev/tty for interactive input.
+	// Open /dev/tty for INPUT when source comes from stdin
+	var tty *os.File
 	if len(os.Args) <= 1 {
-		tty, err := os.Open("/dev/tty")
-		if err == nil {
+		tty, _ = os.Open("/dev/tty")
+		if tty != nil {
 			defer tty.Close()
+		}
+	}
+
+	// Run loop: handles CHAIN by loading a new program and re-running
+	var commonVars map[string]interpreter.Value
+	startLine := 0
+
+	for {
+		program, errors := parser.Parse(source)
+		if len(errors) > 0 {
+			for _, e := range errors {
+				fmt.Fprintf(os.Stderr, "parse error: %s\n", e)
+			}
+			os.Exit(1)
+		}
+		if program == nil {
+			fmt.Fprintln(os.Stderr, "parse error: no program produced")
+			os.Exit(1)
+		}
+
+		interp := interpreter.New(program)
+		if tty != nil {
 			interp.SetInput(tty)
 		}
-	}
 
-	if err := interp.Run(); err != nil {
+		// Transfer COMMON variables from previous CHAIN
+		if commonVars != nil {
+			interp.SetVars(commonVars)
+		}
+		if startLine > 0 {
+			if !interp.SetStartLine(startLine) {
+				fmt.Fprintf(os.Stderr, "CHAIN: line %d not found\n", startLine)
+				os.Exit(1)
+			}
+		}
+
+		err := interp.Run()
+		if err == nil {
+			break
+		}
+
+		// Check if it's a CHAIN signal
+		if chain, ok := err.(*interpreter.ChainSignal); ok {
+			filename := chain.Filename
+			if !filepath.IsAbs(filename) {
+				filename = filepath.Join(baseDir, filename)
+			}
+			data, err := os.ReadFile(filename)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "CHAIN error: %v\n", err)
+				os.Exit(1)
+			}
+			source, err = parser.Preprocess(string(data), filepath.Dir(filename))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "preprocess error: %v\n", err)
+				os.Exit(1)
+			}
+			baseDir = filepath.Dir(filename)
+			commonVars = chain.CommonVars
+			startLine = chain.LineNum
+			continue
+		}
+
 		fmt.Fprintf(os.Stderr, "runtime error: %v\n", err)
 		os.Exit(1)
 	}
