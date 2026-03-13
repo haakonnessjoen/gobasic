@@ -179,9 +179,23 @@ func (l *Lexer) NextToken(tokenTypes map[string]int) (int, string) {
 		return tokenTypes["REM"], "REM"
 	}
 
+	// =>, =< as alternate spellings of >=, <=
+	if ch == '=' {
+		l.next()
+		if l.peek() == '>' {
+			l.next()
+			return tokenTypes["GTEQ"], "=>"
+		}
+		if l.peek() == '<' {
+			l.next()
+			return tokenTypes["LTEQ"], "=<"
+		}
+		return int('='), "="
+	}
+
 	// Single-char operators (return ASCII value directly — standard yacc convention)
 	switch ch {
-	case '+', '-', '*', '/', '(', ')', '=', ',', ';', '^', '\\', ':':
+	case '+', '-', '*', '/', '(', ')', ',', ';', '^', '\\', ':':
 		l.next()
 		if ch == ':' {
 			l.stmtStart = true
@@ -233,6 +247,10 @@ func (l *Lexer) scanNumber(tokenType int) (int, string) {
 		for unicode.IsDigit(l.peek()) {
 			sb.WriteRune(l.next())
 		}
+	}
+	// Type suffixes: ! (single), # (double), % (integer) — consume but ignore
+	if l.peek() == '!' || l.peek() == '#' || l.peek() == '%' {
+		l.next()
 	}
 	return tokenType, sb.String()
 }

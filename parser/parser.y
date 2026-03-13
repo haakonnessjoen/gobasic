@@ -118,6 +118,11 @@ statement_list:
 			$$ = &CompoundStatement{Statements: []Statement{$1, $3}}
 		}
 	}
+	| statement_list ':'
+	{
+		// Trailing colon — no additional statement
+		$$ = $1
+	}
 	;
 
 statement:
