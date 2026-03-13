@@ -324,8 +324,9 @@ func (s *ResumeStatement) statementNode()   {}
 
 // PrintUsingStatement: PRINT USING format$; expr1; expr2; ...
 type PrintUsingStatement struct {
-	Format Expression
-	Items  []Expression
+	Format            Expression
+	Items             []Expression
+	TrailingSemicolon bool
 }
 func (s *PrintUsingStatement) nodeType() string { return "PrintUsing" }
 func (s *PrintUsingStatement) statementNode()   {}

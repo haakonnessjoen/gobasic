@@ -24,6 +24,19 @@ func (v Value) String() string {
 	return strconv.FormatFloat(v.NumVal, 'f', -1, 64)
 }
 
+// PrintString formats a value for PRINT output.
+// Numbers get a leading space (positive) or "-" (negative) and a trailing space.
+func (v Value) PrintString() string {
+	if v.IsStr {
+		return v.StrVal
+	}
+	s := v.String()
+	if v.NumVal < 0 {
+		return s + " "
+	}
+	return " " + s + " "
+}
+
 func (v Value) AsNumber() (float64, error) {
 	if v.IsStr {
 		return 0, fmt.Errorf("type mismatch: expected number, got string")

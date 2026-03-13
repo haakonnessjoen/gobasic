@@ -277,7 +277,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 				if err != nil {
 					return false, fmt.Errorf("line %d: %w", lineNum, err)
 				}
-				str := val.String()
+				str := val.PrintString()
 				fmt.Fprint(interp.output, str)
 				interp.col += len(str)
 				interp.syncCol()
@@ -386,41 +386,31 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		}
 		fmt.Fprint(interp.output, "? ")
 
-		// Read line
-		if !interp.scanner.Scan() {
-			return false, fmt.Errorf("line %d: INPUT: unexpected end of input", lineNum)
+		// Collect all comma-separated values, re-prompting with "?? " if needed
+		var parts []string
+		for len(parts) < len(s.Variables) {
+			if !interp.scanner.Scan() {
+				return false, fmt.Errorf("line %d: INPUT: unexpected end of input", lineNum)
+			}
+			text := interp.scanner.Text()
+			for _, p := range strings.Split(text, ",") {
+				parts = append(parts, strings.TrimSpace(p))
+			}
+			if len(parts) < len(s.Variables) {
+				fmt.Fprint(interp.output, "?? ")
+			}
 		}
-		text := interp.scanner.Text()
 
-		if len(s.Variables) == 1 {
-			// Single variable: entire line is the value
-			varName := s.Variables[0]
+		for i, varName := range s.Variables {
+			part := parts[i]
 			if strings.HasSuffix(varName, "$") {
-				interp.vars[varName] = StrValue(text)
+				interp.vars[varName] = StrValue(part)
 			} else {
-				val, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+				val, err := strconv.ParseFloat(part, 64)
 				if err != nil {
-					return false, fmt.Errorf("line %d: INPUT: invalid number: %s", lineNum, text)
+					return false, fmt.Errorf("line %d: INPUT: invalid number: %s", lineNum, part)
 				}
 				interp.vars[varName] = NumValue(val)
-			}
-		} else {
-			// Multiple variables: split by commas
-			parts := strings.Split(text, ",")
-			for i, varName := range s.Variables {
-				var part string
-				if i < len(parts) {
-					part = strings.TrimSpace(parts[i])
-				}
-				if strings.HasSuffix(varName, "$") {
-					interp.vars[varName] = StrValue(part)
-				} else {
-					val, err := strconv.ParseFloat(part, 64)
-					if err != nil {
-						return false, fmt.Errorf("line %d: INPUT: invalid number: %s", lineNum, part)
-					}
-					interp.vars[varName] = NumValue(val)
-				}
 			}
 		}
 		return false, nil
@@ -1391,8 +1381,13 @@ func (interp *Interpreter) execPrintUsing(s *parser.PrintUsingStatement, lineNum
 	}
 
 	fmt.Fprint(interp.output, result.String())
-	fmt.Fprintln(interp.output)
-	interp.col = 0
+	if s.TrailingSemicolon {
+		interp.col += len(result.String())
+		interp.syncCol()
+	} else {
+		fmt.Fprintln(interp.output)
+		interp.col = 0
+	}
 	return false, nil
 }
 

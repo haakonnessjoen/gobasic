@@ -30,7 +30,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON CLEAR
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON CLEAR SYSTEM
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT XOR EQV IMP
 %token MOD
@@ -135,7 +135,7 @@ statement:
 	}
 	| PRINT USING expression ';' expr_list ';'
 	{
-		$$ = &PrintUsingStatement{Format: $3, Items: $5}
+		$$ = &PrintUsingStatement{Format: $3, Items: $5, TrailingSemicolon: true}
 	}
 	| GOTO NUMBER
 	{
@@ -189,6 +189,10 @@ statement:
 	{
 		$$ = &InputStatement{Prompt: $2, Variables: $4}
 	}
+	| INPUT STRING ',' ident_list
+	{
+		$$ = &InputStatement{Prompt: $2, Variables: $4}
+	}
 	| FOR IDENT '=' expression TO expression
 	{
 		$$ = &ForStatement{Variable: $2, Start: $4, End: $6}
@@ -214,6 +218,10 @@ statement:
 		$$ = &ReturnStatement{}
 	}
 	| END
+	{
+		$$ = &EndStatement{}
+	}
+	| SYSTEM
 	{
 		$$ = &EndStatement{}
 	}
@@ -361,6 +369,10 @@ print_list:
 	{
 		$1[len($1)-1].Separator = ","
 		$$ = append($1, $3)
+	}
+	| print_list print_item
+	{
+		$$ = append($1, $2)
 	}
 	| print_list ';'
 	{
@@ -589,6 +601,7 @@ var TokenTypes = map[string]int{
 	"GOSUB":  GOSUB,
 	"RETURN": RETURN,
 	"END":     END,
+	"SYSTEM":  SYSTEM,
 	"REM":     REM,
 	"READ":    READ,
 	"DATA":    DATA,

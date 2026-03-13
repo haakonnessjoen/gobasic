@@ -38,15 +38,15 @@ func TestPrintString(t *testing.T) {
 
 func TestPrintNumber(t *testing.T) {
 	out := runProgram(t, "10 PRINT 42\n", 100)
-	if out != "42\n" {
-		t.Errorf("got %q, want %q", out, "42\n")
+	if out != " 42 \n" {
+		t.Errorf("got %q, want %q", out, " 42 \\n")
 	}
 }
 
 func TestPrintDecimal(t *testing.T) {
 	out := runProgram(t, "10 PRINT 3.14\n", 100)
-	if out != "3.14\n" {
-		t.Errorf("got %q, want %q", out, "3.14\n")
+	if out != " 3.14 \n" {
+		t.Errorf("got %q, want %q", out, " 3.14 \\n")
 	}
 }
 
@@ -78,14 +78,14 @@ func TestArithmetic(t *testing.T) {
 		source string
 		want   string
 	}{
-		{"10 PRINT 2 + 3\n", "5\n"},
-		{"10 PRINT 10 - 4\n", "6\n"},
-		{"10 PRINT 3 * 7\n", "21\n"},
-		{"10 PRINT 15 / 3\n", "5\n"},
-		{"10 PRINT 2 + 3 * 4\n", "14\n"},
-		{"10 PRINT (2 + 3) * 4\n", "20\n"},
-		{"10 PRINT -5 + 10\n", "5\n"},
-		{"10 PRINT 10 / 3\n", "3.3333333333333335\n"},
+		{"10 PRINT 2 + 3\n", " 5 \n"},
+		{"10 PRINT 10 - 4\n", " 6 \n"},
+		{"10 PRINT 3 * 7\n", " 21 \n"},
+		{"10 PRINT 15 / 3\n", " 5 \n"},
+		{"10 PRINT 2 + 3 * 4\n", " 14 \n"},
+		{"10 PRINT (2 + 3) * 4\n", " 20 \n"},
+		{"10 PRINT -5 + 10\n", " 5 \n"},
+		{"10 PRINT 10 / 3\n", " 3.3333333333333335 \n"},
 	}
 	for _, tt := range tests {
 		out := runProgram(t, tt.source, 100)
@@ -107,10 +107,10 @@ func TestLetAndPrint(t *testing.T) {
 		source string
 		want   string
 	}{
-		{"10 LET X = 42\n20 PRINT X\n", "42\n"},
-		{"10 LET X = 10\n20 LET X = X + 5\n30 PRINT X\n", "15\n"},
-		{"10 X = 7\n20 PRINT X\n", "7\n"}, // implicit LET
-		{"10 LET A = 3\n20 LET B = 4\n30 PRINT A + B\n", "7\n"},
+		{"10 LET X = 42\n20 PRINT X\n", " 42 \n"},
+		{"10 LET X = 10\n20 LET X = X + 5\n30 PRINT X\n", " 15 \n"},
+		{"10 X = 7\n20 PRINT X\n", " 7 \n"}, // implicit LET
+		{"10 LET A = 3\n20 LET B = 4\n30 PRINT A + B\n", " 7 \n"},
 	}
 	for _, tt := range tests {
 		out := runProgram(t, tt.source, 100)
@@ -173,8 +173,8 @@ func TestInput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runtime error: %v", err)
 	}
-	if got := outBuf.String(); got != "? 42\n" {
-		t.Errorf("got %q, want %q", got, "? 42\n")
+	if got := outBuf.String(); got != "?  42 \n" {
+		t.Errorf("got %q, want %q", got, "?  42 \\n")
 	}
 }
 
@@ -209,27 +209,27 @@ func TestForNext(t *testing.T) {
 		{
 			"simple count",
 			"10 FOR I = 1 TO 3\n20 PRINT I\n30 NEXT I\n",
-			"1\n2\n3\n",
+			" 1 \n 2 \n 3 \n",
 		},
 		{
 			"step 2",
 			"10 FOR I = 0 TO 6 STEP 2\n20 PRINT I\n30 NEXT I\n",
-			"0\n2\n4\n6\n",
+			" 0 \n 2 \n 4 \n 6 \n",
 		},
 		{
 			"countdown",
 			"10 FOR I = 3 TO 1 STEP -1\n20 PRINT I\n30 NEXT I\n",
-			"3\n2\n1\n",
+			" 3 \n 2 \n 1 \n",
 		},
 		{
 			"nested",
 			"10 FOR I = 1 TO 2\n20 FOR J = 1 TO 2\n30 PRINT I * 10 + J\n40 NEXT J\n50 NEXT I\n",
-			"11\n12\n21\n22\n",
+			" 11 \n 12 \n 21 \n 22 \n",
 		},
 		{
 			"next without var",
 			"10 FOR I = 1 TO 3\n20 PRINT I\n30 NEXT\n",
-			"1\n2\n3\n",
+			" 1 \n 2 \n 3 \n",
 		},
 	}
 	for _, tt := range tests {
@@ -290,7 +290,7 @@ func TestIntegrationCountdown(t *testing.T) {
 60 PRINT "Liftoff!"
 `
 	out := runProgram(t, source, 1000)
-	want := "5\n4\n3\n2\n1\nLiftoff!\n"
+	want := " 5 \n 4 \n 3 \n 2 \n 1 \nLiftoff!\n"
 	if out != want {
 		t.Errorf("got %q, want %q", out, want)
 	}
@@ -305,7 +305,7 @@ func TestIntegrationForWithGosub(t *testing.T) {
 110 RETURN
 `
 	out := runProgram(t, source, 1000)
-	want := "1\n4\n9\n"
+	want := " 1 \n 4 \n 9 \n"
 	if out != want {
 		t.Errorf("got %q, want %q", out, want)
 	}
@@ -343,8 +343,8 @@ func TestPrintBare(t *testing.T) {
 
 func TestPrintMultipleExpressions(t *testing.T) {
 	out := runProgram(t, "10 LET X = 5\n20 PRINT \"X =\";X\n", 100)
-	if out != "X =5\n" {
-		t.Errorf("got %q, want %q", out, "X =5\n")
+	if out != "X = 5 \n" {
+		t.Errorf("got %q, want %q", out, "X = 5 \\n")
 	}
 }
 
@@ -368,24 +368,24 @@ func TestRem(t *testing.T) {
 func TestReadData(t *testing.T) {
 	source := "10 READ A, B, C\n20 PRINT A + B + C\n30 DATA 10, 20, 30\n"
 	out := runProgram(t, source, 100)
-	if out != "60\n" {
-		t.Errorf("got %q, want %q", out, "60\n")
+	if out != " 60 \n" {
+		t.Errorf("got %q, want %q", out, " 60 \\n")
 	}
 }
 
 func TestReadDataString(t *testing.T) {
 	source := "10 READ A$\n20 READ B\n30 PRINT A$;B\n40 DATA \"hello\", 42\n"
 	out := runProgram(t, source, 100)
-	if out != "hello42\n" {
-		t.Errorf("got %q, want %q", out, "hello42\n")
+	if out != "hello 42 \n" {
+		t.Errorf("got %q, want %q", out, "hello 42 \\n")
 	}
 }
 
 func TestRestore(t *testing.T) {
 	source := "10 READ A\n20 RESTORE\n30 READ B\n40 PRINT A;B\n50 DATA 7\n"
 	out := runProgram(t, source, 100)
-	if out != "77\n" {
-		t.Errorf("got %q, want %q", out, "77\n")
+	if out != " 7  7 \n" {
+		t.Errorf("got %q, want %q", out, " 7  7 \\n")
 	}
 }
 
@@ -406,30 +406,30 @@ func TestReadOutOfData(t *testing.T) {
 
 func TestDimArray(t *testing.T) {
 	out := runProgram(t, "10 DIM A(5)\n20 A(3) = 42\n30 PRINT A(3)\n", 100)
-	if out != "42\n" {
-		t.Errorf("got %q, want %q", out, "42\n")
+	if out != " 42 \n" {
+		t.Errorf("got %q, want %q", out, " 42 \\n")
 	}
 }
 
 func TestArray2D(t *testing.T) {
 	out := runProgram(t, "10 DIM M(2,2)\n20 M(1,1) = 99\n30 PRINT M(1,1)\n", 100)
-	if out != "99\n" {
-		t.Errorf("got %q, want %q", out, "99\n")
+	if out != " 99 \n" {
+		t.Errorf("got %q, want %q", out, " 99 \\n")
 	}
 }
 
 func TestArrayForLoop(t *testing.T) {
 	source := "10 DIM A(5)\n20 FOR I=1 TO 5\n30 A(I) = I*I\n40 NEXT I\n50 PRINT A(3)\n"
 	out := runProgram(t, source, 1000)
-	if out != "9\n" {
-		t.Errorf("got %q, want %q", out, "9\n")
+	if out != " 9 \n" {
+		t.Errorf("got %q, want %q", out, " 9 \\n")
 	}
 }
 
 func TestArrayAutoDim(t *testing.T) {
 	out := runProgram(t, "10 A(5) = 42\n20 PRINT A(5)\n", 100)
-	if out != "42\n" {
-		t.Errorf("got %q, want %q", out, "42\n")
+	if out != " 42 \n" {
+		t.Errorf("got %q, want %q", out, " 42 \\n")
 	}
 }
 
@@ -444,8 +444,8 @@ func TestStringArray(t *testing.T) {
 func TestOnGoto(t *testing.T) {
 	source := "10 X = 2\n20 ON X GOTO 100,200,300\n30 END\n100 PRINT 1\n110 END\n200 PRINT 2\n210 END\n300 PRINT 3\n"
 	out := runProgram(t, source, 100)
-	if out != "2\n" {
-		t.Errorf("got %q, want %q", out, "2\n")
+	if out != " 2 \n" {
+		t.Errorf("got %q, want %q", out, " 2 \\n")
 	}
 }
 
@@ -468,8 +468,8 @@ func TestOnGosub(t *testing.T) {
 func TestWhileWend(t *testing.T) {
 	source := "10 X = 1\n20 WHILE X <= 5\n30 PRINT X\n40 X = X + 1\n50 WEND\n"
 	out := runProgram(t, source, 1000)
-	if out != "1\n2\n3\n4\n5\n" {
-		t.Errorf("got %q, want %q", out, "1\n2\n3\n4\n5\n")
+	if out != " 1 \n 2 \n 3 \n 4 \n 5 \n" {
+		t.Errorf("got %q, want %q", out, " 1 \\n 2 \\n 3 \\n 4 \\n 5 \\n")
 	}
 }
 
@@ -484,79 +484,79 @@ func TestWhileFalseSkip(t *testing.T) {
 func TestWhileNested(t *testing.T) {
 	source := "10 X = 1\n20 WHILE X <= 2\n30 Y = 1\n40 WHILE Y <= 2\n50 PRINT X * 10 + Y\n60 Y = Y + 1\n70 WEND\n80 X = X + 1\n90 WEND\n"
 	out := runProgram(t, source, 1000)
-	if out != "11\n12\n21\n22\n" {
-		t.Errorf("got %q, want %q", out, "11\n12\n21\n22\n")
+	if out != " 11 \n 12 \n 21 \n 22 \n" {
+		t.Errorf("got %q, want %q", out, " 11 \\n 12 \\n 21 \\n 22 \\n")
 	}
 }
 
 func TestDefFnSingleParam(t *testing.T) {
 	out := runProgram(t, "10 DEF FNSQ(X) = X * X\n20 PRINT FNSQ(5)\n", 100)
-	if out != "25\n" {
-		t.Errorf("got %q, want %q", out, "25\n")
+	if out != " 25 \n" {
+		t.Errorf("got %q, want %q", out, " 25 \\n")
 	}
 }
 
 func TestDefFnMultipleParams(t *testing.T) {
 	out := runProgram(t, "10 DEF FNADD(A,B) = A + B\n20 PRINT FNADD(3, 4)\n", 100)
-	if out != "7\n" {
-		t.Errorf("got %q, want %q", out, "7\n")
+	if out != " 7 \n" {
+		t.Errorf("got %q, want %q", out, " 7 \\n")
 	}
 }
 
 func TestDefFnNoParams(t *testing.T) {
 	out := runProgram(t, "10 X = 42\n20 DEF FNGETX = X\n30 PRINT FNGETX\n", 100)
-	if out != "42\n" {
-		t.Errorf("got %q, want %q", out, "42\n")
+	if out != " 42 \n" {
+		t.Errorf("got %q, want %q", out, " 42 \\n")
 	}
 }
 
 func TestDefFnParamIsolation(t *testing.T) {
 	out := runProgram(t, "10 X = 99\n20 DEF FNSQ(X) = X * X\n30 PRINT FNSQ(5)\n40 PRINT X\n", 100)
-	if out != "25\n99\n" {
-		t.Errorf("got %q, want %q", out, "25\n99\n")
+	if out != " 25 \n 99 \n" {
+		t.Errorf("got %q, want %q", out, " 25 \\n 99 \\n")
 	}
 }
 
 func TestExponentiation(t *testing.T) {
 	out := runProgram(t, "10 PRINT 2^8\n", 100)
-	if out != "256\n" {
-		t.Errorf("got %q, want %q", out, "256\n")
+	if out != " 256 \n" {
+		t.Errorf("got %q, want %q", out, " 256 \\n")
 	}
 }
 
 func TestExponentiationRightAssociative(t *testing.T) {
 	out := runProgram(t, "10 PRINT 2^3^2\n", 100)
-	if out != "512\n" {
-		t.Errorf("got %q, want %q", out, "512\n")
+	if out != " 512 \n" {
+		t.Errorf("got %q, want %q", out, " 512 \\n")
 	}
 }
 
 func TestIntegerDivision(t *testing.T) {
 	out := runProgram(t, "10 PRINT 7\\2\n", 100)
-	if out != "3\n" {
-		t.Errorf("got %q, want %q", out, "3\n")
+	if out != " 3 \n" {
+		t.Errorf("got %q, want %q", out, " 3 \\n")
 	}
 }
 
 func TestModOperator(t *testing.T) {
 	out := runProgram(t, "10 PRINT 10 MOD 3\n", 100)
-	if out != "1\n" {
-		t.Errorf("got %q, want %q", out, "1\n")
+	if out != " 1 \n" {
+		t.Errorf("got %q, want %q", out, " 1 \\n")
 	}
 }
 
 func TestIntegerDivisionRounds(t *testing.T) {
 	out := runProgram(t, "10 PRINT 7.6\\2\n", 100)
-	if out != "4\n" {
-		t.Errorf("got %q, want %q", out, "4\n")
+	if out != " 4 \n" {
+		t.Errorf("got %q, want %q", out, " 4 \\n")
 	}
 }
 
 func TestModPrecedence(t *testing.T) {
 	// * binds tighter than MOD: 10 * 2 MOD 3 = (10*2) MOD 3 = 20 MOD 3 = 2
 	out := runProgram(t, "10 PRINT 10 * 2 MOD 3\n", 100)
-	if out != "2\n" {
-		t.Errorf("got %q, want %q", out, "2\n")
+	if out != " 2 \n" {
+		t.Errorf("got %q, want %q", out, " 2 \\n")
 	}
 }
 
@@ -580,36 +580,36 @@ func TestGotoUndefinedLine(t *testing.T) {
 
 func TestIntFunction(t *testing.T) {
 	out := runProgram(t, "10 PRINT INT(3.7)\n", 100)
-	if out != "3\n" {
-		t.Errorf("got %q, want %q", out, "3\n")
+	if out != " 3 \n" {
+		t.Errorf("got %q, want %q", out, " 3 \\n")
 	}
 }
 
 func TestIntFunctionNegative(t *testing.T) {
 	out := runProgram(t, "10 PRINT INT(-3.2)\n", 100)
-	if out != "-4\n" {
-		t.Errorf("got %q, want %q", out, "-4\n")
+	if out != "-4 \n" {
+		t.Errorf("got %q, want %q", out, "-4 \\n")
 	}
 }
 
 func TestAbsFunction(t *testing.T) {
 	out := runProgram(t, "10 PRINT ABS(-5)\n", 100)
-	if out != "5\n" {
-		t.Errorf("got %q, want %q", out, "5\n")
+	if out != " 5 \n" {
+		t.Errorf("got %q, want %q", out, " 5 \\n")
 	}
 }
 
 func TestSqrFunction(t *testing.T) {
 	out := runProgram(t, "10 PRINT SQR(16)\n", 100)
-	if out != "4\n" {
-		t.Errorf("got %q, want %q", out, "4\n")
+	if out != " 4 \n" {
+		t.Errorf("got %q, want %q", out, " 4 \\n")
 	}
 }
 
 func TestSgnFunction(t *testing.T) {
 	out := runProgram(t, "10 PRINT SGN(-5)\n20 PRINT SGN(0)\n30 PRINT SGN(5)\n", 100)
-	if out != "-1\n0\n1\n" {
-		t.Errorf("got %q, want %q", out, "-1\n0\n1\n")
+	if out != "-1 \n 0 \n 1 \n" {
+		t.Errorf("got %q, want %q", out, "-1 \\n 0 \\n 1 \\n")
 	}
 }
 
@@ -689,8 +689,8 @@ func TestChrFunction(t *testing.T) {
 
 func TestLenFunction(t *testing.T) {
 	out := runProgram(t, "10 PRINT LEN(\"HELLO\")\n", 100)
-	if out != "5\n" {
-		t.Errorf("got %q, want %q", out, "5\n")
+	if out != " 5 \n" {
+		t.Errorf("got %q, want %q", out, " 5 \\n")
 	}
 }
 
@@ -710,8 +710,8 @@ func TestLeftFunctionOverflow(t *testing.T) {
 
 func TestAscFunction(t *testing.T) {
 	out := runProgram(t, "10 PRINT ASC(\"A\")\n", 100)
-	if out != "65\n" {
-		t.Errorf("got %q, want %q", out, "65\n")
+	if out != " 65 \n" {
+		t.Errorf("got %q, want %q", out, " 65 \\n")
 	}
 }
 
@@ -724,29 +724,29 @@ func TestStrFunction(t *testing.T) {
 
 func TestValFunction(t *testing.T) {
 	out := runProgram(t, "10 PRINT VAL(\"3.14\")\n", 100)
-	if out != "3.14\n" {
-		t.Errorf("got %q, want %q", out, "3.14\n")
+	if out != " 3.14 \n" {
+		t.Errorf("got %q, want %q", out, " 3.14 \\n")
 	}
 }
 
 func TestValFunctionNonNumeric(t *testing.T) {
 	out := runProgram(t, "10 PRINT VAL(\"ABC\")\n", 100)
-	if out != "0\n" {
-		t.Errorf("got %q, want %q", out, "0\n")
+	if out != " 0 \n" {
+		t.Errorf("got %q, want %q", out, " 0 \\n")
 	}
 }
 
 func TestInstrFunction(t *testing.T) {
 	out := runProgram(t, "10 PRINT INSTR(\"HELLO\",\"LL\")\n", 100)
-	if out != "3\n" {
-		t.Errorf("got %q, want %q", out, "3\n")
+	if out != " 3 \n" {
+		t.Errorf("got %q, want %q", out, " 3 \\n")
 	}
 }
 
 func TestInstrNotFound(t *testing.T) {
 	out := runProgram(t, "10 PRINT INSTR(\"HELLO\",\"XY\")\n", 100)
-	if out != "0\n" {
-		t.Errorf("got %q, want %q", out, "0\n")
+	if out != " 0 \n" {
+		t.Errorf("got %q, want %q", out, " 0 \\n")
 	}
 }
 
@@ -807,8 +807,8 @@ func TestStopStatement(t *testing.T) {
 
 func TestSwapStatement(t *testing.T) {
 	out := runProgram(t, "10 A = 1\n20 B = 2\n30 SWAP A, B\n40 PRINT A; B\n", 100)
-	if out != "21\n" {
-		t.Errorf("got %q, want %q", out, "21\n")
+	if out != " 2  1 \n" {
+		t.Errorf("got %q, want %q", out, " 2  1 \\n")
 	}
 }
 
@@ -828,32 +828,32 @@ func TestSpcFunction(t *testing.T) {
 
 func TestXorOperator(t *testing.T) {
 	out := runProgram(t, "10 PRINT 5 XOR 3\n", 100)
-	if out != "6\n" {
-		t.Errorf("got %q, want %q", out, "6\n")
+	if out != " 6 \n" {
+		t.Errorf("got %q, want %q", out, " 6 \\n")
 	}
 }
 
 func TestXorBoolean(t *testing.T) {
 	// TRUE=-1, FALSE=0; -1 XOR -1 = 0 (FALSE)
 	out := runProgram(t, "10 PRINT (1=1) XOR (2=2)\n", 100)
-	if out != "0\n" {
-		t.Errorf("got %q, want %q", out, "0\n")
+	if out != " 0 \n" {
+		t.Errorf("got %q, want %q", out, " 0 \\n")
 	}
 }
 
 func TestEqvOperator(t *testing.T) {
 	// EQV = NOT XOR; 5 XOR 3 = 6, NOT 6 = -7
 	out := runProgram(t, "10 PRINT 5 EQV 3\n", 100)
-	if out != "-7\n" {
-		t.Errorf("got %q, want %q", out, "-7\n")
+	if out != "-7 \n" {
+		t.Errorf("got %q, want %q", out, "-7 \\n")
 	}
 }
 
 func TestImpOperator(t *testing.T) {
 	// IMP = (NOT A) OR B; NOT 5 = -6; -6 OR 3 = -5
 	out := runProgram(t, "10 PRINT 5 IMP 3\n", 100)
-	if out != "-5\n" {
-		t.Errorf("got %q, want %q", out, "-5\n")
+	if out != "-5 \n" {
+		t.Errorf("got %q, want %q", out, "-5 \\n")
 	}
 }
 
@@ -866,8 +866,8 @@ func TestOnErrorGoto(t *testing.T) {
 110 RESUME NEXT
 `
 	out := runProgram(t, src, 200)
-	if out != "caught error on line 20\nafter\n" {
-		t.Errorf("got %q, want %q", out, "caught error on line 20\nafter\n")
+	if out != "caught error on line  20 \nafter\n" {
+		t.Errorf("got %q, want %q", out, "caught error on line  20 \\nafter\\n")
 	}
 }
 
@@ -994,31 +994,31 @@ func TestCompoundGosubReturn(t *testing.T) {
 
 func TestClearStatement(t *testing.T) {
 	out := runProgram(t, "10 X = 42\n20 CLEAR\n30 PRINT X\n", 100)
-	if out != "0\n" {
-		t.Errorf("got %q, want %q (variable should be reset)", out, "0\n")
+	if out != " 0 \n" {
+		t.Errorf("got %q, want %q (variable should be reset)", out, " 0 \\n")
 	}
 }
 
 func TestClearWithArgs(t *testing.T) {
 	// CLEAR 1000 should parse and run (args ignored)
 	out := runProgram(t, "10 X = 42\n20 CLEAR 1000\n30 PRINT X\n", 100)
-	if out != "0\n" {
-		t.Errorf("got %q, want %q", out, "0\n")
+	if out != " 0 \n" {
+		t.Errorf("got %q, want %q", out, " 0 \\n")
 	}
 }
 
 func TestClearWithTwoArgs(t *testing.T) {
 	out := runProgram(t, "10 X = 42\n20 CLEAR 1000, 2000\n30 PRINT X\n", 100)
-	if out != "0\n" {
-		t.Errorf("got %q, want %q", out, "0\n")
+	if out != " 0 \n" {
+		t.Errorf("got %q, want %q", out, " 0 \\n")
 	}
 }
 
 func TestCommonStatement(t *testing.T) {
 	// COMMON just registers variables; verify it doesn't error
 	out := runProgram(t, "10 COMMON X, Y$\n20 X = 42\n30 PRINT X\n", 100)
-	if out != "42\n" {
-		t.Errorf("got %q, want %q", out, "42\n")
+	if out != " 42 \n" {
+		t.Errorf("got %q, want %q", out, " 42 \\n")
 	}
 }
 
@@ -1088,8 +1088,8 @@ func TestSetVarsAndStartLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runtime error: %v", err)
 	}
-	if buf.String() != "X=42\n" {
-		t.Errorf("got %q, want %q", buf.String(), "X=42\n")
+	if buf.String() != "X= 42 \n" {
+		t.Errorf("got %q, want %q", buf.String(), "X= 42 \\n")
 	}
 }
 
