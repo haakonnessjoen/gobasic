@@ -999,6 +999,7 @@ var builtinFuncs = map[string]bool{
 	"TAB": true, "SPC": true,
 	"INPUT$": true, "INP": true, "POS": true,
 	"OCT$": true, "HEX$": true,
+	"CINT": true, "CSNG": true, "CDBL": true,
 }
 
 func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression) (Value, error, bool) {
@@ -1172,6 +1173,10 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 		return StrValue(strconv.FormatInt(int64(int(val.NumVal)), 8)), nil, true
 	case "HEX$":
 		return StrValue(strings.ToUpper(strconv.FormatInt(int64(int(val.NumVal)), 16))), nil, true
+	case "CINT":
+		return NumValue(float64(int(math.Round(val.NumVal)))), nil, true
+	case "CSNG", "CDBL":
+		return NumValue(val.NumVal), nil, true
 	case "CHR$":
 		return StrValue(string(rune(int(val.NumVal)))), nil, true
 	case "ASC":

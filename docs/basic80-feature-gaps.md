@@ -42,7 +42,7 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 ### Built-in Functions
 
 #### Math
-`INT`, `FIX`, `ABS`, `SGN`, `SQR`, `RND`, `SIN`, `COS`, `TAN`, `ATN`, `LOG`, `EXP`, `INP`, `POS`
+`INT`, `FIX`, `ABS`, `SGN`, `SQR`, `RND`, `SIN`, `COS`, `TAN`, `ATN`, `LOG`, `EXP`, `INP`, `POS`, `CINT`, `CSNG`, `CDBL`
 
 #### String
 `LEN`, `LEFT$`, `RIGHT$`, `MID$`, `CHR$`, `ASC`, `STR$`, `VAL`, `INSTR`, `SPACE$`, `STRING$`, `INPUT$`, `OCT$`, `HEX$`
@@ -72,7 +72,7 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 ### Easy to Implement
 - `OPTION BASE 1` — set array lower bound to 1 instead of 0
 - `LPRINT` / `LPOS` — printer output (could map to stderr or file)
-- `CINT`, `CSNG`, `CDBL` — type conversion functions (mostly no-op)
+- `LPRINT` / `LPOS` — printer output (could map to stderr or file)
 - `ERR`, `ERROR` statement — error code variable and user-triggered errors
 
 ### Medium Effort
