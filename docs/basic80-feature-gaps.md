@@ -25,6 +25,9 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 - `CLS` (clear screen via ANSI escape)
 - `RANDOMIZE` [seed]
 - `:` (colon) — multiple statements per line
+- `CHAIN "filename" [, linenum]` — load and run another program
+- `COMMON var1, var2` — preserve variables across CHAIN
+- `%INCLUDE "filename"` — preprocessor file inclusion
 
 ### Operators
 - Arithmetic: `+` `-` `*` `/` `^` `\` `MOD`
@@ -64,7 +67,6 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 
 ### Significant Effort
 - File I/O: `OPEN`, `CLOSE`, `PRINT#`, `INPUT#`, `LINE INPUT#`, `EOF()`, `LOC()`, `LOF()`
-- `COMMON` / `CHAIN` — program chaining (multi-program feature)
 
 ### Not Applicable
 - `PEEK()` / `POKE` — memory access (no memory model)
