@@ -195,7 +195,7 @@ func (l *Lexer) NextToken(tokenTypes map[string]int) (int, string) {
 
 	// Single-char operators (return ASCII value directly — standard yacc convention)
 	switch ch {
-	case '+', '-', '*', '/', '(', ')', ',', ';', '^', '\\', ':':
+	case '+', '-', '*', '/', '(', ')', ',', ';', '^', '\\', ':', '#':
 		l.next()
 		if ch == ':' {
 			l.stmtStart = true
@@ -291,15 +291,33 @@ func (l *Lexer) scanWord(tokenTypes map[string]int) (int, string) {
 		}
 	}
 	if bestPrefixLen > 0 {
-		// Rewind to just after the keyword prefix
-		l.pos = start
-		l.line = startLine
-		l.col = startCol
-		for i := 0; i < bestPrefixLen; i++ {
-			l.next()
+		rest := word[bestPrefixLen:]
+		// Only split if the remainder starts with a non-letter (digit, paren, etc.)
+		// or the remainder itself starts with a keyword.
+		// This prevents "ASC" from being split into "AS" + "C".
+		splitOk := !unicode.IsLetter(rune(rest[0]))
+		if !splitOk {
+			for kw := range tokenTypes {
+				if kw == "IDENT" || kw == "NUMBER" || kw == "STRING" || kw == "NEWLINE" || kw == "ILLEGAL" {
+					continue
+				}
+				if strings.HasPrefix(rest, kw) {
+					splitOk = true
+					break
+				}
+			}
 		}
-		kw := word[:bestPrefixLen]
-		return l.emitKeyword(tokenTypes[kw], kw, tokenTypes)
+		if splitOk {
+			// Rewind to just after the keyword prefix
+			l.pos = start
+			l.line = startLine
+			l.col = startCol
+			for i := 0; i < bestPrefixLen; i++ {
+				l.next()
+			}
+			kw := word[:bestPrefixLen]
+			return l.emitKeyword(tokenTypes[kw], kw, tokenTypes)
+		}
 	}
 
 	// No keyword prefix — check if a single-letter identifier is followed by a keyword.

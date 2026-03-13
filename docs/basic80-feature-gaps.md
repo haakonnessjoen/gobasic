@@ -29,6 +29,10 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 - `CHAIN "filename" [, linenum]` — load and run another program
 - `COMMON var1, var2` — preserve variables across CHAIN
 - `CLEAR` — reset all variables, arrays, and user functions (optional args accepted but ignored)
+- `WRITE` — comma-delimited output with quoted strings
+- `WRITE#` — write to file handle
+- `OPEN filename FOR INPUT/OUTPUT/APPEND AS #n`
+- `CLOSE [#n]`
 - `DEFINT`/`DEFSNG`/`DEFDBL`/`DEFSTR` — parsed and accepted (no-op, interpreter uses dynamic typing)
 - `%INCLUDE "filename"` — preprocessor file inclusion
 
@@ -79,7 +83,6 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 - `MID$` statement (left-hand side assignment: `MID$(A$,2,3) = "xyz"`)
 - `LSET` / `RSET` — left/right justify strings in fixed-length fields
 - `FIELD` / `GET` / `PUT` — random-access file I/O buffer management
-- `WRITE` / `WRITE#` — output with delimiters
 
 ### Significant Effort
 - File I/O: `OPEN`, `CLOSE`, `PRINT#`, `INPUT#`, `LINE INPUT#`, `EOF()`, `LOC()`, `LOF()`

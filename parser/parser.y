@@ -30,7 +30,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON CLEAR SYSTEM DEFINT DEFSNG DEFDBL DEFSTR
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON CLEAR SYSTEM DEFINT DEFSNG DEFDBL DEFSTR WRITE OPEN CLOSE AS APPEND OUTPUT
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT XOR EQV IMP
 %token MOD
@@ -362,6 +362,38 @@ statement:
 	{
 		$$ = &ResumeStatement{Target: int($2)}
 	}
+	| WRITE
+	{
+		$$ = &WriteStatement{}
+	}
+	| WRITE expr_list
+	{
+		$$ = &WriteStatement{Items: $2}
+	}
+	| WRITE '#' expression ',' expr_list
+	{
+		$$ = &WriteFileStatement{FileNum: $3, Items: $5}
+	}
+	| OPEN expression FOR INPUT AS '#' expression
+	{
+		$$ = &OpenStatement{Filename: $2, Mode: "INPUT", FileNum: $7}
+	}
+	| OPEN expression FOR OUTPUT AS '#' expression
+	{
+		$$ = &OpenStatement{Filename: $2, Mode: "OUTPUT", FileNum: $7}
+	}
+	| OPEN expression FOR APPEND AS '#' expression
+	{
+		$$ = &OpenStatement{Filename: $2, Mode: "APPEND", FileNum: $7}
+	}
+	| CLOSE '#' expression
+	{
+		$$ = &CloseStatement{FileNums: []Expression{$3}}
+	}
+	| CLOSE
+	{
+		$$ = &CloseStatement{}
+	}
 	| CHAIN expression
 	{
 		$$ = &ChainStatement{Filename: $2}
@@ -647,6 +679,12 @@ var TokenTypes = map[string]int{
 	"DEFSNG":  DEFSNG,
 	"DEFDBL":  DEFDBL,
 	"DEFSTR":  DEFSTR,
+	"WRITE":   WRITE,
+	"OPEN":    OPEN,
+	"CLOSE":   CLOSE,
+	"AS":      AS,
+	"APPEND":  APPEND,
+	"OUTPUT":  OUTPUT,
 	"REM":     REM,
 	"READ":    READ,
 	"DATA":    DATA,

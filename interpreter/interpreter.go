@@ -66,6 +66,12 @@ func (e *basicError) Error() string {
 	return fmt.Sprintf("error %d in line %d", e.code, e.lineNum)
 }
 
+type openFile struct {
+	file    *os.File
+	mode    string // "INPUT", "OUTPUT", "APPEND"
+	scanner *bufio.Scanner
+}
+
 // ChainSignal is returned when a CHAIN statement executes.
 // The caller should load the new program and transfer common variables.
 type ChainSignal struct {
@@ -100,6 +106,7 @@ type Interpreter struct {
 	errorHandler int // step index of ON ERROR GOTO target (-1 = none)
 	errorPC      int // pc where error occurred (for RESUME)
 	commonVars   map[string]bool // variables declared COMMON (survive CHAIN)
+	files        map[int]*openFile // file handles for OPEN/CLOSE/WRITE#
 }
 
 func New(program *parser.Program) *Interpreter {
@@ -114,6 +121,7 @@ func New(program *parser.Program) *Interpreter {
 		rng:          rand.New(rand.NewSource(0)),
 		errorHandler: -1,
 		commonVars:   make(map[string]bool),
+		files:        make(map[int]*openFile),
 	}
 
 	// Sort lines by number, then flatten compounds into individual steps
@@ -709,6 +717,76 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 			CommonVars: commonVals,
 		}
 
+	case *parser.WriteStatement:
+		return interp.execWrite(s, lineNum, interp.output)
+
+	case *parser.WriteFileStatement:
+		fnVal, err := interp.evalExpression(s.FileNum)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		fnum := int(fnVal.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+		}
+		return interp.execWrite(&parser.WriteStatement{Items: s.Items}, lineNum, f.file)
+
+	case *parser.OpenStatement:
+		fnVal, err := interp.evalExpression(s.Filename)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		numVal, err := interp.evalExpression(s.FileNum)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		fnum := int(numVal.NumVal)
+		if _, exists := interp.files[fnum]; exists {
+			return false, fmt.Errorf("line %d: file #%d already open", lineNum, fnum)
+		}
+		var flag int
+		switch s.Mode {
+		case "INPUT":
+			flag = os.O_RDONLY
+		case "OUTPUT":
+			flag = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		case "APPEND":
+			flag = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+		}
+		file, err := os.OpenFile(fnVal.StrVal, flag, 0644)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		of := &openFile{file: file, mode: s.Mode}
+		if s.Mode == "INPUT" {
+			of.scanner = bufio.NewScanner(file)
+		}
+		interp.files[fnum] = of
+		return false, nil
+
+	case *parser.CloseStatement:
+		if len(s.FileNums) == 0 {
+			// CLOSE with no args — close all files
+			for k, f := range interp.files {
+				f.file.Close()
+				delete(interp.files, k)
+			}
+		} else {
+			for _, expr := range s.FileNums {
+				numVal, err := interp.evalExpression(expr)
+				if err != nil {
+					return false, fmt.Errorf("line %d: %w", lineNum, err)
+				}
+				fnum := int(numVal.NumVal)
+				if f, ok := interp.files[fnum]; ok {
+					f.file.Close()
+					delete(interp.files, fnum)
+				}
+			}
+		}
+		return false, nil
+
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)
 	}
@@ -1296,6 +1374,30 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 		result = interp.lastRnd
 	}
 	return NumValue(result), nil, true
+}
+
+// execWrite implements WRITE — outputs comma-delimited values, strings in quotes
+func (interp *Interpreter) execWrite(s *parser.WriteStatement, lineNum int, w io.Writer) (bool, error) {
+	for i, item := range s.Items {
+		if i > 0 {
+			fmt.Fprint(w, ",")
+		}
+		val, err := interp.evalExpression(item)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		if val.IsStr {
+			fmt.Fprintf(w, "%q", val.StrVal)
+		} else {
+			fmt.Fprint(w, val.String())
+		}
+	}
+	fmt.Fprintln(w)
+	if w == interp.output {
+		interp.col = 0
+		interp.syncCol()
+	}
+	return false, nil
 }
 
 // execPrintUsing implements PRINT USING format$; expr1; expr2; ...

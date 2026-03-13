@@ -352,3 +352,34 @@ type CommonStatement struct {
 }
 func (s *CommonStatement) nodeType() string { return "Common" }
 func (s *CommonStatement) statementNode()   {}
+
+// WriteStatement: WRITE expr, expr, ... (comma-delimited output, strings quoted)
+type WriteStatement struct {
+	Items []Expression
+}
+func (s *WriteStatement) nodeType() string { return "Write" }
+func (s *WriteStatement) statementNode()   {}
+
+// WriteFileStatement: WRITE #n, expr, expr, ...
+type WriteFileStatement struct {
+	FileNum Expression
+	Items   []Expression
+}
+func (s *WriteFileStatement) nodeType() string { return "WriteFile" }
+func (s *WriteFileStatement) statementNode()   {}
+
+// OpenStatement: OPEN filename FOR mode AS #n
+type OpenStatement struct {
+	Filename Expression
+	Mode     string // "INPUT", "OUTPUT", "APPEND"
+	FileNum  Expression
+}
+func (s *OpenStatement) nodeType() string { return "Open" }
+func (s *OpenStatement) statementNode()   {}
+
+// CloseStatement: CLOSE #n [, #n ...]
+type CloseStatement struct {
+	FileNums []Expression
+}
+func (s *CloseStatement) nodeType() string { return "Close" }
+func (s *CloseStatement) statementNode()   {}
