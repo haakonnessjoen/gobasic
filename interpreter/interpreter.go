@@ -997,7 +997,8 @@ var builtinFuncs = map[string]bool{
 	"CHR$": true, "ASC": true, "LEN": true, "LEFT$": true, "RIGHT$": true, "MID$": true,
 	"STR$": true, "VAL": true, "INSTR": true, "SPACE$": true, "STRING$": true,
 	"TAB": true, "SPC": true,
-	"INPUT$": true, "INP": true,
+	"INPUT$": true, "INP": true, "POS": true,
+	"OCT$": true, "HEX$": true,
 }
 
 func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression) (Value, error, bool) {
@@ -1164,6 +1165,13 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 	case "INP":
 		// INP(port) — I/O port read, not applicable; return 0
 		return NumValue(0), nil, true
+	case "POS":
+		// POS(x) — current cursor column (argument ignored)
+		return NumValue(float64(interp.col)), nil, true
+	case "OCT$":
+		return StrValue(strconv.FormatInt(int64(int(val.NumVal)), 8)), nil, true
+	case "HEX$":
+		return StrValue(strings.ToUpper(strconv.FormatInt(int64(int(val.NumVal)), 16))), nil, true
 	case "CHR$":
 		return StrValue(string(rune(int(val.NumVal)))), nil, true
 	case "ASC":
