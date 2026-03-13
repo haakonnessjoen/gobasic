@@ -30,7 +30,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON CLEAR SYSTEM
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON CLEAR SYSTEM DEFINT DEFSNG DEFDBL DEFSTR
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT XOR EQV IMP
 %token MOD
@@ -231,6 +231,38 @@ statement:
 		$$ = &EndStatement{}
 	}
 	| REM
+	{
+		$$ = &RemStatement{}
+	}
+	| DEFINT IDENT '-' IDENT
+	{
+		$$ = &RemStatement{}
+	}
+	| DEFINT IDENT
+	{
+		$$ = &RemStatement{}
+	}
+	| DEFSNG IDENT '-' IDENT
+	{
+		$$ = &RemStatement{}
+	}
+	| DEFSNG IDENT
+	{
+		$$ = &RemStatement{}
+	}
+	| DEFDBL IDENT '-' IDENT
+	{
+		$$ = &RemStatement{}
+	}
+	| DEFDBL IDENT
+	{
+		$$ = &RemStatement{}
+	}
+	| DEFSTR IDENT '-' IDENT
+	{
+		$$ = &RemStatement{}
+	}
+	| DEFSTR IDENT
 	{
 		$$ = &RemStatement{}
 	}
@@ -607,6 +639,10 @@ var TokenTypes = map[string]int{
 	"RETURN": RETURN,
 	"END":     END,
 	"SYSTEM":  SYSTEM,
+	"DEFINT":  DEFINT,
+	"DEFSNG":  DEFSNG,
+	"DEFDBL":  DEFDBL,
+	"DEFSTR":  DEFSTR,
 	"REM":     REM,
 	"READ":    READ,
 	"DATA":    DATA,
