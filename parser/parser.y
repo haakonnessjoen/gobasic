@@ -28,7 +28,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON CLEAR
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT XOR EQV IMP
 %token MOD
@@ -156,6 +156,18 @@ statement:
 	| IF expression THEN NUMBER
 	{
 		$$ = &IfStatement{Condition: $2, Consequent: &GotoStatement{Target: int($4)}}
+	}
+	| IF expression THEN NUMBER ELSE NUMBER
+	{
+		$$ = &IfStatement{Condition: $2, Consequent: &GotoStatement{Target: int($4)}, Alternative: &GotoStatement{Target: int($6)}}
+	}
+	| IF expression THEN NUMBER ELSE statement_list
+	{
+		$$ = &IfStatement{Condition: $2, Consequent: &GotoStatement{Target: int($4)}, Alternative: $6}
+	}
+	| IF expression THEN statement_list ELSE NUMBER
+	{
+		$$ = &IfStatement{Condition: $2, Consequent: $4, Alternative: &GotoStatement{Target: int($6)}}
 	}
 	| IF expression GOTO NUMBER
 	{
@@ -309,12 +321,32 @@ statement:
 	{
 		$$ = &CommonStatement{Variables: $2}
 	}
+	| CLEAR
+	{
+		$$ = &ClearStatement{}
+	}
+	| CLEAR expression
+	{
+		$$ = &ClearStatement{}
+	}
+	| CLEAR expression ',' expression
+	{
+		$$ = &ClearStatement{}
+	}
 	;
 
 print_list:
 	print_item
 	{
 		$$ = []PrintItem{$1}
+	}
+	| ',' print_item
+	{
+		$$ = []PrintItem{{Separator: ","}, $2}
+	}
+	| ';' print_item
+	{
+		$$ = []PrintItem{{Separator: ";"}, $2}
 	}
 	| print_list ';' print_item
 	{
@@ -477,6 +509,10 @@ expression:
 	{
 		$$ = &UnaryExpression{Operator: "-", Operand: $2}
 	}
+	| '+' expression %prec UMINUS
+	{
+		$$ = $2
+	}
 	| '(' expression ')'
 	{
 		$$ = $2
@@ -550,6 +586,7 @@ var TokenTypes = map[string]int{
 	"USING":     USING,
 	"CHAIN":     CHAIN,
 	"COMMON":    COMMON,
+	"CLEAR":     CLEAR,
 }
 
 type basicLex struct {

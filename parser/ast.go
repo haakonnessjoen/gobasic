@@ -260,6 +260,12 @@ type ClsStatement struct{}
 func (s *ClsStatement) nodeType() string { return "Cls" }
 func (s *ClsStatement) statementNode()   {}
 
+// ClearStatement: CLEAR [string-space [, stack-space]]
+// Arguments are accepted but ignored (no manual memory management needed).
+type ClearStatement struct{}
+func (s *ClearStatement) nodeType() string { return "Clear" }
+func (s *ClearStatement) statementNode()   {}
+
 // CompoundStatement: stmt : stmt : stmt (colon-separated statements on one line)
 type CompoundStatement struct {
 	Statements []Statement

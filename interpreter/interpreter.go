@@ -559,6 +559,12 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		interp.col = 0
 		return false, nil
 
+	case *parser.ClearStatement:
+		interp.vars = make(map[string]Value)
+		interp.arrays = make(map[string]*BasicArray)
+		interp.fns = make(map[string]*parser.DefFnStatement)
+		return false, nil
+
 	case *parser.StopStatement:
 		return false, &stopError{lineNum: lineNum}
 
@@ -947,6 +953,7 @@ var builtinFuncs = map[string]bool{
 	"CHR$": true, "ASC": true, "LEN": true, "LEFT$": true, "RIGHT$": true, "MID$": true,
 	"STR$": true, "VAL": true, "INSTR": true, "SPACE$": true, "STRING$": true,
 	"TAB": true, "SPC": true,
+	"INPUT$": true,
 }
 
 func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression) (Value, error, bool) {
@@ -1083,6 +1090,21 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 
 	// String-returning and string-accepting builtins
 	switch name {
+	case "INPUT$":
+		n := int(val.NumVal)
+		if n <= 0 {
+			return StrValue(""), nil, true
+		}
+		buf := make([]byte, n)
+		total := 0
+		for total < n {
+			nn, err := interp.input.Read(buf[total:])
+			total += nn
+			if err != nil {
+				break
+			}
+		}
+		return StrValue(string(buf[:total])), nil, true
 	case "CHR$":
 		return StrValue(string(rune(int(val.NumVal)))), nil, true
 	case "ASC":

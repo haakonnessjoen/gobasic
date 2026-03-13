@@ -992,6 +992,28 @@ func TestCompoundGosubReturn(t *testing.T) {
 	}
 }
 
+func TestClearStatement(t *testing.T) {
+	out := runProgram(t, "10 X = 42\n20 CLEAR\n30 PRINT X\n", 100)
+	if out != "0\n" {
+		t.Errorf("got %q, want %q (variable should be reset)", out, "0\n")
+	}
+}
+
+func TestClearWithArgs(t *testing.T) {
+	// CLEAR 1000 should parse and run (args ignored)
+	out := runProgram(t, "10 X = 42\n20 CLEAR 1000\n30 PRINT X\n", 100)
+	if out != "0\n" {
+		t.Errorf("got %q, want %q", out, "0\n")
+	}
+}
+
+func TestClearWithTwoArgs(t *testing.T) {
+	out := runProgram(t, "10 X = 42\n20 CLEAR 1000, 2000\n30 PRINT X\n", 100)
+	if out != "0\n" {
+		t.Errorf("got %q, want %q", out, "0\n")
+	}
+}
+
 func TestCommonStatement(t *testing.T) {
 	// COMMON just registers variables; verify it doesn't error
 	out := runProgram(t, "10 COMMON X, Y$\n20 X = 42\n30 PRINT X\n", 100)

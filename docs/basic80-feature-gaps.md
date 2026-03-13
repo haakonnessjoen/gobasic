@@ -34,7 +34,8 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 - Comparisons: `=` `<>` `<` `>` `<=` `>=`
 - Logical: `AND` `OR` `NOT` `XOR` `EQV` `IMP`
 - String concatenation: `+`
-- Unary minus
+- Unary minus, unary plus
+- `CLEAR` — reset all variables, arrays, and user functions (optional args accepted but ignored)
 
 ### Built-in Functions
 
@@ -42,7 +43,7 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 `INT`, `FIX`, `ABS`, `SGN`, `SQR`, `RND`, `SIN`, `COS`, `TAN`, `ATN`, `LOG`, `EXP`
 
 #### String
-`LEN`, `LEFT$`, `RIGHT$`, `MID$`, `CHR$`, `ASC`, `STR$`, `VAL`, `INSTR`, `SPACE$`, `STRING$`
+`LEN`, `LEFT$`, `RIGHT$`, `MID$`, `CHR$`, `ASC`, `STR$`, `VAL`, `INSTR`, `SPACE$`, `STRING$`, `INPUT$`
 
 #### Print
 `TAB(n)`, `SPC(n)`
@@ -58,7 +59,6 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 ## Remaining Gaps
 
 ### Easy to Implement
-- `CLEAR` — reset all variables, arrays, and user functions
 - `OPTION BASE 1` — set array lower bound to 1 instead of 0
 
 ### Medium Effort

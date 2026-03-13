@@ -69,19 +69,20 @@ state 5
 	RESUME  shift 33
 	CHAIN  shift 34
 	COMMON  shift 35
+	CLEAR  shift 36
 	.  error
 
 	statement  goto 7
 	statement_list  goto 6
 
-6: shift/reduce conflict (shift 36(0), red'n 6(0)) on NEWLINE
+6: shift/reduce conflict (shift 37(0), red'n 6(0)) on NEWLINE
 state 6
 	line:  NUMBER statement_list.NEWLINE 
 	line:  NUMBER statement_list.    (6)
 	statement_list:  statement_list.':' statement 
 
-	NEWLINE  shift 36
-	':'  shift 37
+	NEWLINE  shift 37
+	':'  shift 38
 	.  reduce 6 (src line 96)
 
 
@@ -91,30 +92,33 @@ state 7
 	.  reduce 7 (src line 102)
 
 
-8: shift/reduce conflict (shift 45(0), red'n 9(0)) on NUMBER
+8: shift/reduce conflict (shift 49(0), red'n 9(0)) on NUMBER
 state 8
 	statement:  PRINT.    (9)
 	statement:  PRINT.print_list 
 	statement:  PRINT.USING expression ';' expr_list 
 	statement:  PRINT.USING expression ';' expr_list ';' 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	USING  shift 39
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	USING  shift 40
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	';'  shift 43
+	'('  shift 48
+	','  shift 42
 	.  reduce 9 (src line 119)
 
-	expression  goto 41
-	print_list  goto 38
-	print_item  goto 40
+	expression  goto 44
+	print_list  goto 39
+	print_item  goto 41
 
 state 9
 	statement:  GOTO.NUMBER 
 
-	NUMBER  shift 48
+	NUMBER  shift 52
 	.  error
 
 
@@ -122,7 +126,7 @@ state 10
 	statement:  LET.IDENT '=' expression 
 	statement:  LET.IDENT '(' expr_list ')' '=' expression 
 
-	IDENT  shift 49
+	IDENT  shift 53
 	.  error
 
 
@@ -130,8 +134,8 @@ state 11
 	statement:  IDENT.'=' expression 
 	statement:  IDENT.'(' expr_list ')' '=' expression 
 
-	'='  shift 50
-	'('  shift 51
+	'='  shift 54
+	'('  shift 55
 	.  error
 
 
@@ -139,25 +143,29 @@ state 12
 	statement:  IF.expression THEN statement_list ELSE statement_list 
 	statement:  IF.expression THEN statement_list 
 	statement:  IF.expression THEN NUMBER 
+	statement:  IF.expression THEN NUMBER ELSE NUMBER 
+	statement:  IF.expression THEN NUMBER ELSE statement_list 
+	statement:  IF.expression THEN statement_list ELSE NUMBER 
 	statement:  IF.expression GOTO NUMBER 
 	statement:  IF.expression GOSUB NUMBER 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 52
+	expression  goto 56
 
 state 13
 	statement:  INPUT.IDENT 
 	statement:  INPUT.STRING ';' IDENT 
 
-	STRING  shift 54
-	IDENT  shift 53
+	STRING  shift 58
+	IDENT  shift 57
 	.  error
 
 
@@ -165,148 +173,152 @@ state 14
 	statement:  FOR.IDENT '=' expression TO expression 
 	statement:  FOR.IDENT '=' expression TO expression STEP expression 
 
-	IDENT  shift 55
+	IDENT  shift 59
 	.  error
 
 
 state 15
-	statement:  NEXT.    (25)
+	statement:  NEXT.    (28)
 	statement:  NEXT.IDENT 
 
-	IDENT  shift 56
-	.  reduce 25 (src line 184)
+	IDENT  shift 60
+	.  reduce 28 (src line 196)
 
 
 state 16
 	statement:  GOSUB.NUMBER 
 
-	NUMBER  shift 57
+	NUMBER  shift 61
 	.  error
 
 
 state 17
-	statement:  RETURN.    (28)
+	statement:  RETURN.    (31)
 
-	.  reduce 28 (src line 196)
+	.  reduce 31 (src line 208)
 
 
 state 18
-	statement:  END.    (29)
+	statement:  END.    (32)
 
-	.  reduce 29 (src line 200)
+	.  reduce 32 (src line 212)
 
 
 state 19
-	statement:  REM.    (30)
+	statement:  REM.    (33)
 
-	.  reduce 30 (src line 204)
+	.  reduce 33 (src line 216)
 
 
 state 20
 	statement:  READ.ident_list 
 
-	IDENT  shift 59
+	IDENT  shift 63
 	.  error
 
-	ident_list  goto 58
+	ident_list  goto 62
 
 state 21
 	statement:  DATA.expr_list 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 61
-	expr_list  goto 60
+	expression  goto 65
+	expr_list  goto 64
 
 state 22
-	statement:  RESTORE.    (33)
+	statement:  RESTORE.    (36)
 
-	.  reduce 33 (src line 216)
+	.  reduce 36 (src line 228)
 
 
 state 23
 	statement:  DIM.dim_list 
 
-	IDENT  shift 64
+	IDENT  shift 68
 	.  error
 
-	dim_list  goto 62
-	dim_item  goto 63
+	dim_list  goto 66
+	dim_item  goto 67
 
 state 24
 	statement:  ON.expression GOTO number_list 
 	statement:  ON.expression GOSUB number_list 
 	statement:  ON.ERROR GOTO NUMBER 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	ERROR  shift 66
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	ERROR  shift 70
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 65
+	expression  goto 69
 
 state 25
 	statement:  WHILE.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 67
+	expression  goto 71
 
 state 26
-	statement:  WEND.    (40)
+	statement:  WEND.    (43)
 
-	.  reduce 40 (src line 244)
+	.  reduce 43 (src line 256)
 
 
 state 27
 	statement:  DEF.IDENT '(' ident_list ')' '=' expression 
 	statement:  DEF.IDENT '=' expression 
 
-	IDENT  shift 68
+	IDENT  shift 72
 	.  error
 
 
-28: shift/reduce conflict (shift 45(0), red'n 44(0)) on NUMBER
+28: shift/reduce conflict (shift 49(0), red'n 47(0)) on NUMBER
 state 28
 	statement:  RANDOMIZE.expression 
-	statement:  RANDOMIZE.    (44)
+	statement:  RANDOMIZE.    (47)
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  reduce 44 (src line 260)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  reduce 47 (src line 272)
 
-	expression  goto 69
+	expression  goto 73
 
 state 29
-	statement:  STOP.    (45)
+	statement:  STOP.    (48)
 
-	.  reduce 45 (src line 264)
+	.  reduce 48 (src line 276)
 
 
 state 30
 	statement:  SWAP.IDENT ',' IDENT 
 
-	IDENT  shift 70
+	IDENT  shift 74
 	.  error
 
 
@@ -314,56 +326,74 @@ state 31
 	statement:  LINE.INPUT IDENT 
 	statement:  LINE.INPUT STRING ';' IDENT 
 
-	INPUT  shift 71
+	INPUT  shift 75
 	.  error
 
 
 state 32
-	statement:  CLS.    (49)
+	statement:  CLS.    (52)
 
-	.  reduce 49 (src line 280)
+	.  reduce 52 (src line 292)
 
 
-33: shift/reduce conflict (shift 73(0), red'n 51(0)) on NUMBER
+33: shift/reduce conflict (shift 77(0), red'n 54(0)) on NUMBER
 state 33
-	statement:  RESUME.    (51)
+	statement:  RESUME.    (54)
 	statement:  RESUME.NEXT 
 	statement:  RESUME.NUMBER 
 
-	NUMBER  shift 73
-	NEXT  shift 72
-	.  reduce 51 (src line 288)
+	NUMBER  shift 77
+	NEXT  shift 76
+	.  reduce 54 (src line 300)
 
 
 state 34
 	statement:  CHAIN.expression 
 	statement:  CHAIN.expression ',' expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 74
+	expression  goto 78
 
 state 35
 	statement:  COMMON.ident_list 
 
-	IDENT  shift 59
+	IDENT  shift 63
 	.  error
 
-	ident_list  goto 75
+	ident_list  goto 79
 
+36: shift/reduce conflict (shift 49(0), red'n 60(0)) on NUMBER
 state 36
+	statement:  CLEAR.    (60)
+	statement:  CLEAR.expression 
+	statement:  CLEAR.expression ',' expression 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  reduce 60 (src line 324)
+
+	expression  goto 80
+
+state 37
 	line:  NUMBER statement_list NEWLINE.    (5)
 
 	.  reduce 5 (src line 92)
 
 
-state 37
+state 38
 	statement_list:  statement_list ':'.statement 
 
 	IDENT  shift 11
@@ -394,44 +424,76 @@ state 37
 	RESUME  shift 33
 	CHAIN  shift 34
 	COMMON  shift 35
+	CLEAR  shift 36
 	.  error
 
-	statement  goto 76
+	statement  goto 81
 
-state 38
+state 39
 	statement:  PRINT print_list.    (10)
 	print_list:  print_list.';' print_item 
 	print_list:  print_list.',' print_item 
 	print_list:  print_list.';' 
 	print_list:  print_list.',' 
 
-	';'  shift 77
-	','  shift 78
+	';'  shift 82
+	','  shift 83
 	.  reduce 10 (src line 124)
 
 
-state 39
+state 40
 	statement:  PRINT USING.expression ';' expr_list 
 	statement:  PRINT USING.expression ';' expr_list ';' 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 79
-
-state 40
-	print_list:  print_item.    (57)
-
-	.  reduce 57 (src line 314)
-
+	expression  goto 84
 
 state 41
-	print_item:  expression.    (62)
+	print_list:  print_item.    (63)
+
+	.  reduce 63 (src line 338)
+
+
+state 42
+	print_list:  ','.print_item 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 44
+	print_item  goto 85
+
+state 43
+	print_list:  ';'.print_item 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 44
+	print_item  goto 86
+
+state 44
+	print_item:  expression.    (70)
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
@@ -451,132 +513,154 @@ state 41
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 62 (src line 341)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 70 (src line 373)
 
-
-state 42
-	expression:  NOT.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 98
-
-state 43
-	expression:  '-'.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 99
-
-state 44
-	expression:  '('.expression ')' 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 100
 
 state 45
-	expression:  NUMBER.    (93)
+	expression:  NOT.expression 
 
-	.  reduce 93 (src line 484)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
 
+	expression  goto 105
 
 state 46
-	expression:  STRING.    (94)
+	expression:  '-'.expression 
 
-	.  reduce 94 (src line 488)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
 
+	expression  goto 106
 
 state 47
-	expression:  IDENT.    (95)
-	expression:  IDENT.'(' expr_list ')' 
+	expression:  '+'.expression 
 
-	'('  shift 101
-	.  reduce 95 (src line 492)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
 
+	expression  goto 107
 
 state 48
+	expression:  '('.expression ')' 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 108
+
+state 49
+	expression:  NUMBER.    (102)
+
+	.  reduce 102 (src line 520)
+
+
+state 50
+	expression:  STRING.    (103)
+
+	.  reduce 103 (src line 524)
+
+
+state 51
+	expression:  IDENT.    (104)
+	expression:  IDENT.'(' expr_list ')' 
+
+	'('  shift 109
+	.  reduce 104 (src line 528)
+
+
+state 52
 	statement:  GOTO NUMBER.    (13)
 
 	.  reduce 13 (src line 136)
 
 
-state 49
+state 53
 	statement:  LET IDENT.'=' expression 
 	statement:  LET IDENT.'(' expr_list ')' '=' expression 
 
-	'='  shift 102
-	'('  shift 103
+	'='  shift 110
+	'('  shift 111
 	.  error
 
 
-state 50
+state 54
 	statement:  IDENT '='.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 104
+	expression  goto 112
 
-state 51
+state 55
 	statement:  IDENT '('.expr_list ')' '=' expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 61
-	expr_list  goto 105
+	expression  goto 65
+	expr_list  goto 113
 
-state 52
+state 56
 	statement:  IF expression.THEN statement_list ELSE statement_list 
 	statement:  IF expression.THEN statement_list 
 	statement:  IF expression.THEN NUMBER 
+	statement:  IF expression.THEN NUMBER ELSE NUMBER 
+	statement:  IF expression.THEN NUMBER ELSE statement_list 
+	statement:  IF expression.THEN statement_list ELSE NUMBER 
 	statement:  IF expression.GOTO NUMBER 
 	statement:  IF expression.GOSUB NUMBER 
 	expression:  expression.'+' expression 
@@ -598,87 +682,87 @@ state 52
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	GOTO  shift 107
-	THEN  shift 106
-	GOSUB  shift 108
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
+	GOTO  shift 115
+	THEN  shift 114
+	GOSUB  shift 116
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
 	.  error
-
-
-state 53
-	statement:  INPUT IDENT.    (21)
-
-	.  reduce 21 (src line 168)
-
-
-state 54
-	statement:  INPUT STRING.';' IDENT 
-
-	';'  shift 109
-	.  error
-
-
-state 55
-	statement:  FOR IDENT.'=' expression TO expression 
-	statement:  FOR IDENT.'=' expression TO expression STEP expression 
-
-	'='  shift 110
-	.  error
-
-
-state 56
-	statement:  NEXT IDENT.    (26)
-
-	.  reduce 26 (src line 188)
 
 
 state 57
-	statement:  GOSUB NUMBER.    (27)
+	statement:  INPUT IDENT.    (24)
 
-	.  reduce 27 (src line 192)
+	.  reduce 24 (src line 180)
 
 
 state 58
-	statement:  READ ident_list.    (31)
-	ident_list:  ident_list.',' IDENT 
+	statement:  INPUT STRING.';' IDENT 
 
-	','  shift 111
-	.  reduce 31 (src line 208)
+	';'  shift 117
+	.  error
 
 
 state 59
-	ident_list:  IDENT.    (63)
+	statement:  FOR IDENT.'=' expression TO expression 
+	statement:  FOR IDENT.'=' expression TO expression STEP expression 
 
-	.  reduce 63 (src line 348)
+	'='  shift 118
+	.  error
 
 
 state 60
-	statement:  DATA expr_list.    (32)
-	expr_list:  expr_list.',' expression 
+	statement:  NEXT IDENT.    (29)
 
-	','  shift 112
-	.  reduce 32 (src line 212)
+	.  reduce 29 (src line 200)
 
 
 state 61
-	expr_list:  expression.    (65)
+	statement:  GOSUB NUMBER.    (30)
+
+	.  reduce 30 (src line 204)
+
+
+state 62
+	statement:  READ ident_list.    (34)
+	ident_list:  ident_list.',' IDENT 
+
+	','  shift 119
+	.  reduce 34 (src line 220)
+
+
+state 63
+	ident_list:  IDENT.    (71)
+
+	.  reduce 71 (src line 380)
+
+
+state 64
+	statement:  DATA expr_list.    (35)
+	expr_list:  expr_list.',' expression 
+
+	','  shift 120
+	.  reduce 35 (src line 224)
+
+
+state 65
+	expr_list:  expression.    (73)
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
@@ -698,49 +782,49 @@ state 61
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 65 (src line 359)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 73 (src line 391)
 
 
-state 62
-	statement:  DIM dim_list.    (34)
+state 66
+	statement:  DIM dim_list.    (37)
 	dim_list:  dim_list.',' dim_item 
 
-	','  shift 113
-	.  reduce 34 (src line 220)
+	','  shift 121
+	.  reduce 37 (src line 232)
 
 
-state 63
-	dim_list:  dim_item.    (67)
+state 67
+	dim_list:  dim_item.    (75)
 
-	.  reduce 67 (src line 370)
+	.  reduce 75 (src line 402)
 
 
-state 64
+state 68
 	dim_item:  IDENT.'(' expr_list ')' 
 
-	'('  shift 114
+	'('  shift 122
 	.  error
 
 
-state 65
+state 69
 	statement:  ON expression.GOTO number_list 
 	statement:  ON expression.GOSUB number_list 
 	expression:  expression.'+' expression 
@@ -762,159 +846,159 @@ state 65
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	GOTO  shift 115
-	GOSUB  shift 116
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
+	GOTO  shift 123
+	GOSUB  shift 124
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
 	.  error
-
-
-state 66
-	statement:  ON ERROR.GOTO NUMBER 
-
-	GOTO  shift 117
-	.  error
-
-
-state 67
-	statement:  WHILE expression.    (39)
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
-
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 39 (src line 240)
-
-
-state 68
-	statement:  DEF IDENT.'(' ident_list ')' '=' expression 
-	statement:  DEF IDENT.'=' expression 
-
-	'='  shift 119
-	'('  shift 118
-	.  error
-
-
-state 69
-	statement:  RANDOMIZE expression.    (43)
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
-
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 43 (src line 256)
 
 
 state 70
-	statement:  SWAP IDENT.',' IDENT 
+	statement:  ON ERROR.GOTO NUMBER 
 
-	','  shift 120
+	GOTO  shift 125
 	.  error
 
 
 state 71
-	statement:  LINE INPUT.IDENT 
-	statement:  LINE INPUT.STRING ';' IDENT 
+	statement:  WHILE expression.    (42)
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
 
-	STRING  shift 122
-	IDENT  shift 121
-	.  error
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 42 (src line 252)
 
 
 state 72
-	statement:  RESUME NEXT.    (52)
+	statement:  DEF IDENT.'(' ident_list ')' '=' expression 
+	statement:  DEF IDENT.'=' expression 
 
-	.  reduce 52 (src line 292)
+	'='  shift 127
+	'('  shift 126
+	.  error
 
 
 state 73
-	statement:  RESUME NUMBER.    (53)
+	statement:  RANDOMIZE expression.    (46)
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
 
-	.  reduce 53 (src line 296)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 46 (src line 268)
 
 
 state 74
-	statement:  CHAIN expression.    (54)
+	statement:  SWAP IDENT.',' IDENT 
+
+	','  shift 128
+	.  error
+
+
+state 75
+	statement:  LINE INPUT.IDENT 
+	statement:  LINE INPUT.STRING ';' IDENT 
+
+	STRING  shift 130
+	IDENT  shift 129
+	.  error
+
+
+state 76
+	statement:  RESUME NEXT.    (55)
+
+	.  reduce 55 (src line 304)
+
+
+state 77
+	statement:  RESUME NUMBER.    (56)
+
+	.  reduce 56 (src line 308)
+
+
+state 78
+	statement:  CHAIN expression.    (57)
 	statement:  CHAIN expression.',' expression 
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
@@ -935,75 +1019,121 @@ state 74
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	','  shift 123
-	.  reduce 54 (src line 300)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	','  shift 131
+	.  reduce 57 (src line 312)
 
 
-state 75
-	statement:  COMMON ident_list.    (56)
+state 79
+	statement:  COMMON ident_list.    (59)
 	ident_list:  ident_list.',' IDENT 
 
-	','  shift 111
-	.  reduce 56 (src line 308)
+	','  shift 119
+	.  reduce 59 (src line 320)
 
 
-state 76
+state 80
+	statement:  CLEAR expression.    (61)
+	statement:  CLEAR expression.',' expression 
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	','  shift 132
+	.  reduce 61 (src line 328)
+
+
+state 81
 	statement_list:  statement_list ':' statement.    (8)
 
 	.  reduce 8 (src line 107)
 
 
-77: shift/reduce conflict (shift 45(0), red'n 60(0)) on NUMBER
-state 77
+82: shift/reduce conflict (shift 49(0), red'n 68(0)) on NUMBER
+state 82
 	print_list:  print_list ';'.print_item 
-	print_list:  print_list ';'.    (60)
+	print_list:  print_list ';'.    (68)
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  reduce 60 (src line 329)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  reduce 68 (src line 361)
 
-	expression  goto 41
-	print_item  goto 124
+	expression  goto 44
+	print_item  goto 133
 
-78: shift/reduce conflict (shift 45(0), red'n 61(0)) on NUMBER
-state 78
+83: shift/reduce conflict (shift 49(0), red'n 69(0)) on NUMBER
+state 83
 	print_list:  print_list ','.print_item 
-	print_list:  print_list ','.    (61)
+	print_list:  print_list ','.    (69)
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  reduce 61 (src line 334)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  reduce 69 (src line 366)
 
-	expression  goto 41
-	print_item  goto 125
+	expression  goto 44
+	print_item  goto 134
 
-state 79
+state 84
 	statement:  PRINT USING expression.';' expr_list 
 	statement:  PRINT USING expression.';' expr_list ';' 
 	expression:  expression.'+' expression 
@@ -1025,300 +1155,293 @@ state 79
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	';'  shift 126
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	';'  shift 135
 	.  error
 
-
-state 80
-	expression:  expression '+'.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 127
-
-state 81
-	expression:  expression '-'.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 128
-
-state 82
-	expression:  expression '*'.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 129
-
-state 83
-	expression:  expression '/'.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 130
-
-state 84
-	expression:  expression '^'.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 131
 
 state 85
-	expression:  expression '\\'.expression 
+	print_list:  ',' print_item.    (64)
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
+	.  reduce 64 (src line 343)
 
-	expression  goto 132
 
 state 86
-	expression:  expression MOD.expression 
+	print_list:  ';' print_item.    (65)
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
+	.  reduce 65 (src line 347)
 
-	expression  goto 133
 
 state 87
-	expression:  expression '='.expression 
+	expression:  expression '+'.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 134
-
-state 88
-	expression:  expression '<'.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 135
-
-state 89
-	expression:  expression '>'.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
 	expression  goto 136
 
-state 90
-	expression:  expression LTEQ.expression 
+state 88
+	expression:  expression '-'.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
 	expression  goto 137
 
-state 91
-	expression:  expression GTEQ.expression 
+state 89
+	expression:  expression '*'.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
 	expression  goto 138
 
-state 92
-	expression:  expression NOTEQ.expression 
+state 90
+	expression:  expression '/'.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
 	expression  goto 139
 
-state 93
-	expression:  expression AND.expression 
+state 91
+	expression:  expression '^'.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
 	expression  goto 140
 
-state 94
-	expression:  expression OR.expression 
+state 92
+	expression:  expression '\\'.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
 	expression  goto 141
 
-state 95
-	expression:  expression XOR.expression 
+state 93
+	expression:  expression MOD.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
 	expression  goto 142
 
-state 96
-	expression:  expression EQV.expression 
+state 94
+	expression:  expression '='.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
 	expression  goto 143
 
-state 97
-	expression:  expression IMP.expression 
+state 95
+	expression:  expression '<'.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
 	expression  goto 144
 
+state 96
+	expression:  expression '>'.expression 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 145
+
+state 97
+	expression:  expression LTEQ.expression 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 146
+
 state 98
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
-	expression:  NOT expression.    (90)
+	expression:  expression GTEQ.expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 90 (src line 472)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
 
+	expression  goto 147
 
 state 99
+	expression:  expression NOTEQ.expression 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 148
+
+state 100
+	expression:  expression AND.expression 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 149
+
+state 101
+	expression:  expression OR.expression 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 150
+
+state 102
+	expression:  expression XOR.expression 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 151
+
+state 103
+	expression:  expression EQV.expression 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 152
+
+state 104
+	expression:  expression IMP.expression 
+
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
+
+	expression  goto 153
+
+state 105
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
@@ -1337,12 +1460,73 @@ state 99
 	expression:  expression.XOR expression 
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
-	expression:  '-' expression.    (91)
+	expression:  NOT expression.    (98)
 
-	.  reduce 91 (src line 476)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 98 (src line 504)
 
 
-state 100
+state 106
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+	expression:  '-' expression.    (99)
+
+	.  reduce 99 (src line 508)
+
+
+state 107
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+	expression:  '+' expression.    (100)
+
+	.  reduce 100 (src line 512)
+
+
+state 108
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
@@ -1363,70 +1547,73 @@ state 100
 	expression:  expression.IMP expression 
 	expression:  '(' expression.')' 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	')'  shift 145
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	')'  shift 154
 	.  error
 
 
-state 101
+state 109
 	expression:  IDENT '('.expr_list ')' 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 61
-	expr_list  goto 146
+	expression  goto 65
+	expr_list  goto 155
 
-state 102
+state 110
 	statement:  LET IDENT '='.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 147
+	expression  goto 156
 
-state 103
+state 111
 	statement:  LET IDENT '('.expr_list ')' '=' expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 61
-	expr_list  goto 148
+	expression  goto 65
+	expr_list  goto 157
 
-state 104
+state 112
 	statement:  IDENT '=' expression.    (15)
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
@@ -1447,42 +1634,45 @@ state 104
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
 	.  reduce 15 (src line 144)
 
 
-state 105
+state 113
 	statement:  IDENT '(' expr_list.')' '=' expression 
 	expr_list:  expr_list.',' expression 
 
-	')'  shift 149
-	','  shift 112
+	')'  shift 158
+	','  shift 120
 	.  error
 
 
-state 106
+state 114
 	statement:  IF expression THEN.statement_list ELSE statement_list 
 	statement:  IF expression THEN.statement_list 
 	statement:  IF expression THEN.NUMBER 
+	statement:  IF expression THEN.NUMBER ELSE NUMBER 
+	statement:  IF expression THEN.NUMBER ELSE statement_list 
+	statement:  IF expression THEN.statement_list ELSE NUMBER 
 
-	NUMBER  shift 151
+	NUMBER  shift 160
 	IDENT  shift 11
 	PRINT  shift 8
 	GOTO  shift 9
@@ -1511,444 +1701,216 @@ state 106
 	RESUME  shift 33
 	CHAIN  shift 34
 	COMMON  shift 35
+	CLEAR  shift 36
 	.  error
 
 	statement  goto 7
-	statement_list  goto 150
-
-state 107
-	statement:  IF expression GOTO.NUMBER 
-
-	NUMBER  shift 152
-	.  error
-
-
-state 108
-	statement:  IF expression GOSUB.NUMBER 
-
-	NUMBER  shift 153
-	.  error
-
-
-state 109
-	statement:  INPUT STRING ';'.IDENT 
-
-	IDENT  shift 154
-	.  error
-
-
-state 110
-	statement:  FOR IDENT '='.expression TO expression 
-	statement:  FOR IDENT '='.expression TO expression STEP expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 155
-
-state 111
-	ident_list:  ident_list ','.IDENT 
-
-	IDENT  shift 156
-	.  error
-
-
-state 112
-	expr_list:  expr_list ','.expression 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 157
-
-state 113
-	dim_list:  dim_list ','.dim_item 
-
-	IDENT  shift 64
-	.  error
-
-	dim_item  goto 158
-
-state 114
-	dim_item:  IDENT '('.expr_list ')' 
-
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
-	.  error
-
-	expression  goto 61
-	expr_list  goto 159
+	statement_list  goto 159
 
 state 115
-	statement:  ON expression GOTO.number_list 
+	statement:  IF expression GOTO.NUMBER 
 
 	NUMBER  shift 161
 	.  error
 
-	number_list  goto 160
 
 state 116
-	statement:  ON expression GOSUB.number_list 
+	statement:  IF expression GOSUB.NUMBER 
 
-	NUMBER  shift 161
+	NUMBER  shift 162
 	.  error
 
-	number_list  goto 162
 
 state 117
-	statement:  ON ERROR GOTO.NUMBER 
+	statement:  INPUT STRING ';'.IDENT 
 
-	NUMBER  shift 163
+	IDENT  shift 163
 	.  error
 
 
 state 118
-	statement:  DEF IDENT '('.ident_list ')' '=' expression 
+	statement:  FOR IDENT '='.expression TO expression 
+	statement:  FOR IDENT '='.expression TO expression STEP expression 
 
-	IDENT  shift 59
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	ident_list  goto 164
+	expression  goto 164
 
 state 119
-	statement:  DEF IDENT '='.expression 
+	ident_list:  ident_list ','.IDENT 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	IDENT  shift 165
 	.  error
 
-	expression  goto 165
 
 state 120
-	statement:  SWAP IDENT ','.IDENT 
+	expr_list:  expr_list ','.expression 
 
-	IDENT  shift 166
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
+	expression  goto 166
 
 state 121
-	statement:  LINE INPUT IDENT.    (47)
+	dim_list:  dim_list ','.dim_item 
 
-	.  reduce 47 (src line 272)
+	IDENT  shift 68
+	.  error
 
+	dim_item  goto 167
 
 state 122
-	statement:  LINE INPUT STRING.';' IDENT 
+	dim_item:  IDENT '('.expr_list ')' 
 
-	';'  shift 167
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
+	expression  goto 65
+	expr_list  goto 168
 
 state 123
-	statement:  CHAIN expression ','.expression 
+	statement:  ON expression GOTO.number_list 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 170
 	.  error
 
-	expression  goto 168
+	number_list  goto 169
 
 state 124
-	print_list:  print_list ';' print_item.    (58)
+	statement:  ON expression GOSUB.number_list 
 
-	.  reduce 58 (src line 319)
+	NUMBER  shift 170
+	.  error
 
+	number_list  goto 171
 
 state 125
-	print_list:  print_list ',' print_item.    (59)
+	statement:  ON ERROR GOTO.NUMBER 
 
-	.  reduce 59 (src line 324)
+	NUMBER  shift 172
+	.  error
 
 
 state 126
-	statement:  PRINT USING expression ';'.expr_list 
-	statement:  PRINT USING expression ';'.expr_list ';' 
+	statement:  DEF IDENT '('.ident_list ')' '=' expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	IDENT  shift 63
 	.  error
 
-	expression  goto 61
-	expr_list  goto 169
+	ident_list  goto 173
 
 state 127
-	expression:  expression.'+' expression 
-	expression:  expression '+' expression.    (72)
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	statement:  DEF IDENT '='.expression 
 
-	MOD  shift 86
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 72 (src line 399)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
 
+	expression  goto 174
 
 state 128
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression '-' expression.    (73)
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	statement:  SWAP IDENT ','.IDENT 
 
-	MOD  shift 86
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 73 (src line 404)
+	IDENT  shift 175
+	.  error
 
 
 state 129
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression '*' expression.    (74)
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	statement:  LINE INPUT IDENT.    (50)
 
-	'^'  shift 84
-	.  reduce 74 (src line 408)
+	.  reduce 50 (src line 284)
 
 
 state 130
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression '/' expression.    (75)
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	statement:  LINE INPUT STRING.';' IDENT 
 
-	'^'  shift 84
-	.  reduce 75 (src line 412)
+	';'  shift 176
+	.  error
 
 
 state 131
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression '^' expression.    (76)
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	statement:  CHAIN expression ','.expression 
 
-	'^'  shift 84
-	.  reduce 76 (src line 416)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
 
+	expression  goto 177
 
 state 132
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression '\\' expression.    (77)
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	statement:  CLEAR expression ','.expression 
 
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 77 (src line 420)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
 
+	expression  goto 178
 
 state 133
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression MOD expression.    (78)
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	print_list:  print_list ';' print_item.    (66)
 
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 78 (src line 424)
+	.  reduce 66 (src line 351)
 
 
 state 134
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression '=' expression.    (79)
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	print_list:  print_list ',' print_item.    (67)
 
-	MOD  shift 86
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 79 (src line 428)
+	.  reduce 67 (src line 356)
 
 
 state 135
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression '<' expression.    (80)
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	statement:  PRINT USING expression ';'.expr_list 
+	statement:  PRINT USING expression ';'.expr_list ';' 
 
-	MOD  shift 86
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 80 (src line 432)
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
+	.  error
 
+	expression  goto 65
+	expr_list  goto 179
 
 state 136
 	expression:  expression.'+' expression 
+	expression:  expression '+' expression.    (80)
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
 	expression:  expression.'/' expression 
@@ -1958,7 +1920,6 @@ state 136
 	expression:  expression.'=' expression 
 	expression:  expression.'<' expression 
 	expression:  expression.'>' expression 
-	expression:  expression '>' expression.    (81)
 	expression:  expression.LTEQ expression 
 	expression:  expression.GTEQ expression 
 	expression:  expression.NOTEQ expression 
@@ -1968,19 +1929,18 @@ state 136
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	MOD  shift 86
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 81 (src line 436)
+	MOD  shift 93
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 80 (src line 431)
 
 
 state 137
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
+	expression:  expression '-' expression.    (81)
 	expression:  expression.'*' expression 
 	expression:  expression.'/' expression 
 	expression:  expression.'^' expression 
@@ -1990,7 +1950,6 @@ state 137
 	expression:  expression.'<' expression 
 	expression:  expression.'>' expression 
 	expression:  expression.LTEQ expression 
-	expression:  expression LTEQ expression.    (82)
 	expression:  expression.GTEQ expression 
 	expression:  expression.NOTEQ expression 
 	expression:  expression.AND expression 
@@ -1999,20 +1958,19 @@ state 137
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	MOD  shift 86
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 82 (src line 440)
+	MOD  shift 93
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 81 (src line 436)
 
 
 state 138
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
+	expression:  expression '*' expression.    (82)
 	expression:  expression.'/' expression 
 	expression:  expression.'^' expression 
 	expression:  expression.'\\' expression 
@@ -2022,7 +1980,6 @@ state 138
 	expression:  expression.'>' expression 
 	expression:  expression.LTEQ expression 
 	expression:  expression.GTEQ expression 
-	expression:  expression GTEQ expression.    (83)
 	expression:  expression.NOTEQ expression 
 	expression:  expression.AND expression 
 	expression:  expression.OR expression 
@@ -2030,14 +1987,8 @@ state 138
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	MOD  shift 86
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 83 (src line 444)
+	'^'  shift 91
+	.  reduce 82 (src line 440)
 
 
 state 139
@@ -2045,6 +1996,7 @@ state 139
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
 	expression:  expression.'/' expression 
+	expression:  expression '/' expression.    (83)
 	expression:  expression.'^' expression 
 	expression:  expression.'\\' expression 
 	expression:  expression.MOD expression 
@@ -2054,21 +2006,14 @@ state 139
 	expression:  expression.LTEQ expression 
 	expression:  expression.GTEQ expression 
 	expression:  expression.NOTEQ expression 
-	expression:  expression NOTEQ expression.    (84)
 	expression:  expression.AND expression 
 	expression:  expression.OR expression 
 	expression:  expression.XOR expression 
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	MOD  shift 86
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 84 (src line 448)
+	'^'  shift 91
+	.  reduce 83 (src line 444)
 
 
 state 140
@@ -2077,6 +2022,7 @@ state 140
 	expression:  expression.'*' expression 
 	expression:  expression.'/' expression 
 	expression:  expression.'^' expression 
+	expression:  expression '^' expression.    (84)
 	expression:  expression.'\\' expression 
 	expression:  expression.MOD expression 
 	expression:  expression.'=' expression 
@@ -2086,26 +2032,13 @@ state 140
 	expression:  expression.GTEQ expression 
 	expression:  expression.NOTEQ expression 
 	expression:  expression.AND expression 
-	expression:  expression AND expression.    (85)
 	expression:  expression.OR expression 
 	expression:  expression.XOR expression 
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 85 (src line 452)
+	'^'  shift 91
+	.  reduce 84 (src line 448)
 
 
 state 141
@@ -2115,6 +2048,7 @@ state 141
 	expression:  expression.'/' expression 
 	expression:  expression.'^' expression 
 	expression:  expression.'\\' expression 
+	expression:  expression '\\' expression.    (85)
 	expression:  expression.MOD expression 
 	expression:  expression.'=' expression 
 	expression:  expression.'<' expression 
@@ -2124,26 +2058,14 @@ state 141
 	expression:  expression.NOTEQ expression 
 	expression:  expression.AND expression 
 	expression:  expression.OR expression 
-	expression:  expression OR expression.    (86)
 	expression:  expression.XOR expression 
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 86 (src line 456)
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 85 (src line 452)
 
 
 state 142
@@ -2154,6 +2076,7 @@ state 142
 	expression:  expression.'^' expression 
 	expression:  expression.'\\' expression 
 	expression:  expression.MOD expression 
+	expression:  expression MOD expression.    (86)
 	expression:  expression.'=' expression 
 	expression:  expression.'<' expression 
 	expression:  expression.'>' expression 
@@ -2163,26 +2086,14 @@ state 142
 	expression:  expression.AND expression 
 	expression:  expression.OR expression 
 	expression:  expression.XOR expression 
-	expression:  expression XOR expression.    (87)
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 87 (src line 460)
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 86 (src line 456)
 
 
 state 143
@@ -2194,6 +2105,7 @@ state 143
 	expression:  expression.'\\' expression 
 	expression:  expression.MOD expression 
 	expression:  expression.'=' expression 
+	expression:  expression '=' expression.    (87)
 	expression:  expression.'<' expression 
 	expression:  expression.'>' expression 
 	expression:  expression.LTEQ expression 
@@ -2203,26 +2115,16 @@ state 143
 	expression:  expression.OR expression 
 	expression:  expression.XOR expression 
 	expression:  expression.EQV expression 
-	expression:  expression EQV expression.    (88)
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 88 (src line 464)
+	MOD  shift 93
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 87 (src line 460)
 
 
 state 144
@@ -2235,6 +2137,7 @@ state 144
 	expression:  expression.MOD expression 
 	expression:  expression.'=' expression 
 	expression:  expression.'<' expression 
+	expression:  expression '<' expression.    (88)
 	expression:  expression.'>' expression 
 	expression:  expression.LTEQ expression 
 	expression:  expression.GTEQ expression 
@@ -2244,44 +2147,352 @@ state 144
 	expression:  expression.XOR expression 
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
-	expression:  expression IMP expression.    (89)
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 89 (src line 468)
+	MOD  shift 93
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 88 (src line 464)
 
 
 state 145
-	expression:  '(' expression ')'.    (92)
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression '>' expression.    (89)
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
 
-	.  reduce 92 (src line 480)
+	MOD  shift 93
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 89 (src line 468)
 
 
 state 146
-	expr_list:  expr_list.',' expression 
-	expression:  IDENT '(' expr_list.')' 
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression LTEQ expression.    (90)
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
 
-	')'  shift 170
-	','  shift 112
-	.  error
+	MOD  shift 93
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 90 (src line 472)
 
 
 state 147
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression GTEQ expression.    (91)
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+
+	MOD  shift 93
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 91 (src line 476)
+
+
+state 148
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression NOTEQ expression.    (92)
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+
+	MOD  shift 93
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 92 (src line 480)
+
+
+state 149
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression AND expression.    (93)
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 93 (src line 484)
+
+
+state 150
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression OR expression.    (94)
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 94 (src line 488)
+
+
+state 151
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression XOR expression.    (95)
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 95 (src line 492)
+
+
+state 152
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression EQV expression.    (96)
+	expression:  expression.IMP expression 
+
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 96 (src line 496)
+
+
+state 153
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+	expression:  expression IMP expression.    (97)
+
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 97 (src line 500)
+
+
+state 154
+	expression:  '(' expression ')'.    (101)
+
+	.  reduce 101 (src line 516)
+
+
+state 155
+	expr_list:  expr_list.',' expression 
+	expression:  IDENT '(' expr_list.')' 
+
+	')'  shift 180
+	','  shift 120
+	.  error
+
+
+state 156
 	statement:  LET IDENT '=' expression.    (14)
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
@@ -2302,80 +2513,85 @@ state 147
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
 	.  reduce 14 (src line 140)
 
 
-state 148
+state 157
 	statement:  LET IDENT '(' expr_list.')' '=' expression 
 	expr_list:  expr_list.',' expression 
 
-	')'  shift 171
-	','  shift 112
+	')'  shift 181
+	','  shift 120
 	.  error
 
 
-state 149
+state 158
 	statement:  IDENT '(' expr_list ')'.'=' expression 
 
-	'='  shift 172
+	'='  shift 182
 	.  error
 
 
-150: shift/reduce conflict (shift 173(0), red'n 17(0)) on ELSE
-150: shift/reduce conflict (shift 37(0), red'n 17(0)) on ':'
-state 150
+159: shift/reduce conflict (shift 183(0), red'n 17(0)) on ELSE
+159: shift/reduce conflict (shift 38(0), red'n 17(0)) on ':'
+state 159
 	statement_list:  statement_list.':' statement 
 	statement:  IF expression THEN statement_list.ELSE statement_list 
 	statement:  IF expression THEN statement_list.    (17)
+	statement:  IF expression THEN statement_list.ELSE NUMBER 
 
-	ELSE  shift 173
-	':'  shift 37
+	ELSE  shift 183
+	':'  shift 38
 	.  reduce 17 (src line 152)
 
 
-state 151
+160: shift/reduce conflict (shift 184(0), red'n 18(0)) on ELSE
+state 160
 	statement:  IF expression THEN NUMBER.    (18)
+	statement:  IF expression THEN NUMBER.ELSE NUMBER 
+	statement:  IF expression THEN NUMBER.ELSE statement_list 
 
+	ELSE  shift 184
 	.  reduce 18 (src line 156)
 
 
-state 152
-	statement:  IF expression GOTO NUMBER.    (19)
-
-	.  reduce 19 (src line 160)
-
-
-state 153
-	statement:  IF expression GOSUB NUMBER.    (20)
-
-	.  reduce 20 (src line 164)
-
-
-state 154
-	statement:  INPUT STRING ';' IDENT.    (22)
+state 161
+	statement:  IF expression GOTO NUMBER.    (22)
 
 	.  reduce 22 (src line 172)
 
 
-state 155
+state 162
+	statement:  IF expression GOSUB NUMBER.    (23)
+
+	.  reduce 23 (src line 176)
+
+
+state 163
+	statement:  INPUT STRING ';' IDENT.    (25)
+
+	.  reduce 25 (src line 184)
+
+
+state 164
 	statement:  FOR IDENT '=' expression.TO expression 
 	statement:  FOR IDENT '=' expression.TO expression STEP expression 
 	expression:  expression.'+' expression 
@@ -2397,185 +2613,36 @@ state 155
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	TO  shift 174
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  error
-
-
-state 156
-	ident_list:  ident_list ',' IDENT.    (64)
-
-	.  reduce 64 (src line 353)
-
-
-state 157
-	expr_list:  expr_list ',' expression.    (66)
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
-
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 66 (src line 364)
-
-
-state 158
-	dim_list:  dim_list ',' dim_item.    (68)
-
-	.  reduce 68 (src line 375)
-
-
-state 159
-	expr_list:  expr_list.',' expression 
-	dim_item:  IDENT '(' expr_list.')' 
-
-	')'  shift 175
-	','  shift 112
-	.  error
-
-
-state 160
-	statement:  ON expression GOTO number_list.    (37)
-	number_list:  number_list.',' NUMBER 
-
-	','  shift 176
-	.  reduce 37 (src line 232)
-
-
-state 161
-	number_list:  NUMBER.    (70)
-
-	.  reduce 70 (src line 388)
-
-
-state 162
-	statement:  ON expression GOSUB number_list.    (38)
-	number_list:  number_list.',' NUMBER 
-
-	','  shift 176
-	.  reduce 38 (src line 236)
-
-
-state 163
-	statement:  ON ERROR GOTO NUMBER.    (50)
-
-	.  reduce 50 (src line 284)
-
-
-state 164
-	statement:  DEF IDENT '(' ident_list.')' '=' expression 
-	ident_list:  ident_list.',' IDENT 
-
-	')'  shift 177
-	','  shift 111
+	TO  shift 185
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
 	.  error
 
 
 state 165
-	statement:  DEF IDENT '=' expression.    (42)
-	expression:  expression.'+' expression 
-	expression:  expression.'-' expression 
-	expression:  expression.'*' expression 
-	expression:  expression.'/' expression 
-	expression:  expression.'^' expression 
-	expression:  expression.'\\' expression 
-	expression:  expression.MOD expression 
-	expression:  expression.'=' expression 
-	expression:  expression.'<' expression 
-	expression:  expression.'>' expression 
-	expression:  expression.LTEQ expression 
-	expression:  expression.GTEQ expression 
-	expression:  expression.NOTEQ expression 
-	expression:  expression.AND expression 
-	expression:  expression.OR expression 
-	expression:  expression.XOR expression 
-	expression:  expression.EQV expression 
-	expression:  expression.IMP expression 
+	ident_list:  ident_list ',' IDENT.    (72)
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 42 (src line 252)
+	.  reduce 72 (src line 385)
 
 
 state 166
-	statement:  SWAP IDENT ',' IDENT.    (46)
-
-	.  reduce 46 (src line 268)
-
-
-state 167
-	statement:  LINE INPUT STRING ';'.IDENT 
-
-	IDENT  shift 178
-	.  error
-
-
-state 168
-	statement:  CHAIN expression ',' expression.    (55)
+	expr_list:  expr_list ',' expression.    (74)
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
@@ -2595,66 +2662,260 @@ state 168
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 55 (src line 304)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 74 (src line 396)
+
+
+state 167
+	dim_list:  dim_list ',' dim_item.    (76)
+
+	.  reduce 76 (src line 407)
+
+
+state 168
+	expr_list:  expr_list.',' expression 
+	dim_item:  IDENT '(' expr_list.')' 
+
+	')'  shift 186
+	','  shift 120
+	.  error
 
 
 state 169
+	statement:  ON expression GOTO number_list.    (40)
+	number_list:  number_list.',' NUMBER 
+
+	','  shift 187
+	.  reduce 40 (src line 244)
+
+
+state 170
+	number_list:  NUMBER.    (78)
+
+	.  reduce 78 (src line 420)
+
+
+state 171
+	statement:  ON expression GOSUB number_list.    (41)
+	number_list:  number_list.',' NUMBER 
+
+	','  shift 187
+	.  reduce 41 (src line 248)
+
+
+state 172
+	statement:  ON ERROR GOTO NUMBER.    (53)
+
+	.  reduce 53 (src line 296)
+
+
+state 173
+	statement:  DEF IDENT '(' ident_list.')' '=' expression 
+	ident_list:  ident_list.',' IDENT 
+
+	')'  shift 188
+	','  shift 119
+	.  error
+
+
+state 174
+	statement:  DEF IDENT '=' expression.    (45)
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 45 (src line 264)
+
+
+state 175
+	statement:  SWAP IDENT ',' IDENT.    (49)
+
+	.  reduce 49 (src line 280)
+
+
+state 176
+	statement:  LINE INPUT STRING ';'.IDENT 
+
+	IDENT  shift 189
+	.  error
+
+
+state 177
+	statement:  CHAIN expression ',' expression.    (58)
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 58 (src line 316)
+
+
+state 178
+	statement:  CLEAR expression ',' expression.    (62)
+	expression:  expression.'+' expression 
+	expression:  expression.'-' expression 
+	expression:  expression.'*' expression 
+	expression:  expression.'/' expression 
+	expression:  expression.'^' expression 
+	expression:  expression.'\\' expression 
+	expression:  expression.MOD expression 
+	expression:  expression.'=' expression 
+	expression:  expression.'<' expression 
+	expression:  expression.'>' expression 
+	expression:  expression.LTEQ expression 
+	expression:  expression.GTEQ expression 
+	expression:  expression.NOTEQ expression 
+	expression:  expression.AND expression 
+	expression:  expression.OR expression 
+	expression:  expression.XOR expression 
+	expression:  expression.EQV expression 
+	expression:  expression.IMP expression 
+
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 62 (src line 332)
+
+
+state 179
 	statement:  PRINT USING expression ';' expr_list.    (11)
 	statement:  PRINT USING expression ';' expr_list.';' 
 	expr_list:  expr_list.',' expression 
 
-	';'  shift 179
-	','  shift 112
+	';'  shift 190
+	','  shift 120
 	.  reduce 11 (src line 128)
 
 
-state 170
-	expression:  IDENT '(' expr_list ')'.    (96)
+state 180
+	expression:  IDENT '(' expr_list ')'.    (105)
 
-	.  reduce 96 (src line 496)
+	.  reduce 105 (src line 532)
 
 
-state 171
+state 181
 	statement:  LET IDENT '(' expr_list ')'.'=' expression 
 
-	'='  shift 180
+	'='  shift 191
 	.  error
 
 
-state 172
+state 182
 	statement:  IDENT '(' expr_list ')' '='.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 181
+	expression  goto 192
 
-state 173
+state 183
 	statement:  IF expression THEN statement_list ELSE.statement_list 
+	statement:  IF expression THEN statement_list ELSE.NUMBER 
 
+	NUMBER  shift 194
 	IDENT  shift 11
 	PRINT  shift 8
 	GOTO  shift 9
@@ -2683,72 +2944,114 @@ state 173
 	RESUME  shift 33
 	CHAIN  shift 34
 	COMMON  shift 35
+	CLEAR  shift 36
 	.  error
 
 	statement  goto 7
-	statement_list  goto 182
+	statement_list  goto 193
 
-state 174
+state 184
+	statement:  IF expression THEN NUMBER ELSE.NUMBER 
+	statement:  IF expression THEN NUMBER ELSE.statement_list 
+
+	NUMBER  shift 195
+	IDENT  shift 11
+	PRINT  shift 8
+	GOTO  shift 9
+	LET  shift 10
+	IF  shift 12
+	INPUT  shift 13
+	FOR  shift 14
+	NEXT  shift 15
+	GOSUB  shift 16
+	RETURN  shift 17
+	END  shift 18
+	REM  shift 19
+	READ  shift 20
+	DATA  shift 21
+	RESTORE  shift 22
+	DIM  shift 23
+	ON  shift 24
+	WHILE  shift 25
+	WEND  shift 26
+	DEF  shift 27
+	RANDOMIZE  shift 28
+	STOP  shift 29
+	SWAP  shift 30
+	LINE  shift 31
+	CLS  shift 32
+	RESUME  shift 33
+	CHAIN  shift 34
+	COMMON  shift 35
+	CLEAR  shift 36
+	.  error
+
+	statement  goto 7
+	statement_list  goto 196
+
+state 185
 	statement:  FOR IDENT '=' expression TO.expression 
 	statement:  FOR IDENT '=' expression TO.expression STEP expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 183
+	expression  goto 197
 
-state 175
-	dim_item:  IDENT '(' expr_list ')'.    (69)
+state 186
+	dim_item:  IDENT '(' expr_list ')'.    (77)
 
-	.  reduce 69 (src line 381)
+	.  reduce 77 (src line 413)
 
 
-state 176
+state 187
 	number_list:  number_list ','.NUMBER 
 
-	NUMBER  shift 184
+	NUMBER  shift 198
 	.  error
 
 
-state 177
+state 188
 	statement:  DEF IDENT '(' ident_list ')'.'=' expression 
 
-	'='  shift 185
+	'='  shift 199
 	.  error
 
 
-state 178
-	statement:  LINE INPUT STRING ';' IDENT.    (48)
+state 189
+	statement:  LINE INPUT STRING ';' IDENT.    (51)
 
-	.  reduce 48 (src line 276)
+	.  reduce 51 (src line 288)
 
 
-state 179
+state 190
 	statement:  PRINT USING expression ';' expr_list ';'.    (12)
 
 	.  reduce 12 (src line 132)
 
 
-state 180
+state 191
 	statement:  LET IDENT '(' expr_list ')' '='.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 186
+	expression  goto 200
 
-state 181
-	statement:  IDENT '(' expr_list ')' '=' expression.    (36)
+state 192
+	statement:  IDENT '(' expr_list ')' '=' expression.    (39)
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
@@ -2768,38 +3071,59 @@ state 181
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 36 (src line 228)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 39 (src line 240)
 
 
-182: shift/reduce conflict (shift 37(0), red'n 16(0)) on ':'
-state 182
+193: shift/reduce conflict (shift 38(0), red'n 16(0)) on ':'
+state 193
 	statement_list:  statement_list.':' statement 
 	statement:  IF expression THEN statement_list ELSE statement_list.    (16)
 
-	':'  shift 37
+	':'  shift 38
 	.  reduce 16 (src line 148)
 
 
-state 183
-	statement:  FOR IDENT '=' expression TO expression.    (23)
+state 194
+	statement:  IF expression THEN statement_list ELSE NUMBER.    (21)
+
+	.  reduce 21 (src line 168)
+
+
+state 195
+	statement:  IF expression THEN NUMBER ELSE NUMBER.    (19)
+
+	.  reduce 19 (src line 160)
+
+
+196: shift/reduce conflict (shift 38(0), red'n 20(0)) on ':'
+state 196
+	statement_list:  statement_list.':' statement 
+	statement:  IF expression THEN NUMBER ELSE statement_list.    (20)
+
+	':'  shift 38
+	.  reduce 20 (src line 164)
+
+
+state 197
+	statement:  FOR IDENT '=' expression TO expression.    (26)
 	statement:  FOR IDENT '=' expression TO expression.STEP expression 
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
@@ -2820,49 +3144,50 @@ state 183
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	STEP  shift 187
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 23 (src line 176)
+	STEP  shift 201
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 26 (src line 188)
 
 
-state 184
-	number_list:  number_list ',' NUMBER.    (71)
+state 198
+	number_list:  number_list ',' NUMBER.    (79)
 
-	.  reduce 71 (src line 393)
+	.  reduce 79 (src line 425)
 
 
-state 185
+state 199
 	statement:  DEF IDENT '(' ident_list ')' '='.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 188
+	expression  goto 202
 
-state 186
-	statement:  LET IDENT '(' expr_list ')' '=' expression.    (35)
+state 200
+	statement:  LET IDENT '(' expr_list ')' '=' expression.    (38)
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
@@ -2882,42 +3207,43 @@ state 186
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 35 (src line 224)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 38 (src line 236)
 
 
-state 187
+state 201
 	statement:  FOR IDENT '=' expression TO expression STEP.expression 
 
-	NUMBER  shift 45
-	STRING  shift 46
-	IDENT  shift 47
-	NOT  shift 42
-	'-'  shift 43
-	'('  shift 44
+	NUMBER  shift 49
+	STRING  shift 50
+	IDENT  shift 51
+	NOT  shift 45
+	'+'  shift 47
+	'-'  shift 46
+	'('  shift 48
 	.  error
 
-	expression  goto 189
+	expression  goto 203
 
-state 188
-	statement:  DEF IDENT '(' ident_list ')' '=' expression.    (41)
+state 202
+	statement:  DEF IDENT '(' ident_list ')' '=' expression.    (44)
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
@@ -2937,29 +3263,29 @@ state 188
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 41 (src line 248)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 44 (src line 260)
 
 
-state 189
-	statement:  FOR IDENT '=' expression TO expression STEP expression.    (24)
+state 203
+	statement:  FOR IDENT '=' expression TO expression STEP expression.    (27)
 	expression:  expression.'+' expression 
 	expression:  expression.'-' expression 
 	expression:  expression.'*' expression 
@@ -2979,36 +3305,36 @@ state 189
 	expression:  expression.EQV expression 
 	expression:  expression.IMP expression 
 
-	LTEQ  shift 90
-	GTEQ  shift 91
-	NOTEQ  shift 92
-	AND  shift 93
-	OR  shift 94
-	XOR  shift 95
-	EQV  shift 96
-	IMP  shift 97
-	MOD  shift 86
-	'='  shift 87
-	'<'  shift 88
-	'>'  shift 89
-	'+'  shift 80
-	'-'  shift 81
-	'\\'  shift 85
-	'*'  shift 82
-	'/'  shift 83
-	'^'  shift 84
-	.  reduce 24 (src line 180)
+	LTEQ  shift 97
+	GTEQ  shift 98
+	NOTEQ  shift 99
+	AND  shift 100
+	OR  shift 101
+	XOR  shift 102
+	EQV  shift 103
+	IMP  shift 104
+	MOD  shift 93
+	'='  shift 94
+	'<'  shift 95
+	'>'  shift 96
+	'+'  shift 87
+	'-'  shift 88
+	'\\'  shift 92
+	'*'  shift 89
+	'/'  shift 90
+	'^'  shift 91
+	.  reduce 27 (src line 192)
 
 
-66 terminals, 14 nonterminals
-97 grammar rules, 190/16000 states
-9 shift/reduce, 0 reduce/reduce conflicts reported
+67 terminals, 14 nonterminals
+106 grammar rules, 204/16000 states
+12 shift/reduce, 0 reduce/reduce conflicts reported
 63 working sets used
-memory: parser 74/240000
-182 extra closures
-989 shift entries, 1 exceptions
-68 goto entries
-7 entries saved by goto default
-Optimizer space used: output 527/240000
-527 table entries, 67 zero
-maximum spread: 66, maximum offset: 187
+memory: parser 83/240000
+196 extra closures
+1147 shift entries, 1 exceptions
+76 goto entries
+8 entries saved by goto default
+Optimizer space used: output 691/240000
+691 table entries, 136 zero
+maximum spread: 67, maximum offset: 201
