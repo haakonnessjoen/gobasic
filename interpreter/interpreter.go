@@ -7,10 +7,12 @@ import (
 	"math"
 	"math/rand"
 	"os"
-	"time"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"golang.org/x/term"
 
 	"gobasic/parser"
 )
@@ -124,6 +126,14 @@ func New(program *parser.Program) *Interpreter {
 
 func (interp *Interpreter) SetOutput(w io.Writer) {
 	interp.output = w
+}
+
+// syncCol updates the interpreter's column tracker from the output writer
+// if it implements column tracking (e.g., terminal.CPMWriter).
+func (interp *Interpreter) syncCol() {
+	if cw, ok := interp.output.(interface{ Col() int }); ok {
+		interp.col = cw.Col()
+	}
 }
 
 func (interp *Interpreter) SetInput(r io.Reader) {
@@ -258,6 +268,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		if len(s.Items) == 0 {
 			fmt.Fprintln(interp.output)
 			interp.col = 0
+			interp.syncCol()
 			return false, nil
 		}
 		for _, item := range s.Items {
@@ -269,12 +280,14 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 				str := val.String()
 				fmt.Fprint(interp.output, str)
 				interp.col += len(str)
+				interp.syncCol()
 			}
 			switch item.Separator {
 			case ",":
 				spaces := 14 - (interp.col % 14)
 				fmt.Fprint(interp.output, strings.Repeat(" ", spaces))
 				interp.col += spaces
+				interp.syncCol()
 			case ";":
 				// No spacing
 			}
@@ -283,6 +296,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		if last.Separator == "" {
 			fmt.Fprintln(interp.output)
 			interp.col = 0
+			interp.syncCol()
 		}
 		return false, nil
 
@@ -378,15 +392,36 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		}
 		text := interp.scanner.Text()
 
-		// If variable name ends with $, store as string; otherwise try number
-		if strings.HasSuffix(s.Variable, "$") {
-			interp.vars[s.Variable] = StrValue(text)
-		} else {
-			val, err := strconv.ParseFloat(text, 64)
-			if err != nil {
-				return false, fmt.Errorf("line %d: INPUT: invalid number: %s", lineNum, text)
+		if len(s.Variables) == 1 {
+			// Single variable: entire line is the value
+			varName := s.Variables[0]
+			if strings.HasSuffix(varName, "$") {
+				interp.vars[varName] = StrValue(text)
+			} else {
+				val, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+				if err != nil {
+					return false, fmt.Errorf("line %d: INPUT: invalid number: %s", lineNum, text)
+				}
+				interp.vars[varName] = NumValue(val)
 			}
-			interp.vars[s.Variable] = NumValue(val)
+		} else {
+			// Multiple variables: split by commas
+			parts := strings.Split(text, ",")
+			for i, varName := range s.Variables {
+				var part string
+				if i < len(parts) {
+					part = strings.TrimSpace(parts[i])
+				}
+				if strings.HasSuffix(varName, "$") {
+					interp.vars[varName] = StrValue(part)
+				} else {
+					val, err := strconv.ParseFloat(part, 64)
+					if err != nil {
+						return false, fmt.Errorf("line %d: INPUT: invalid number: %s", lineNum, part)
+					}
+					interp.vars[varName] = NumValue(val)
+				}
+			}
 		}
 		return false, nil
 
@@ -416,12 +451,27 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		return false, nil
 
 	case *parser.ReadStatement:
-		for _, varName := range s.Variables {
+		for _, target := range s.Targets {
 			if interp.dataPtr >= len(interp.dataList) {
 				return false, fmt.Errorf("line %d: READ: out of data", lineNum)
 			}
-			interp.vars[varName] = interp.dataList[interp.dataPtr]
+			val := interp.dataList[interp.dataPtr]
 			interp.dataPtr++
+			if target.Indices == nil {
+				interp.vars[target.Name] = val
+			} else {
+				indices := make([]int, len(target.Indices))
+				for i, expr := range target.Indices {
+					v, err := interp.evalExpression(expr)
+					if err != nil {
+						return false, fmt.Errorf("line %d: %w", lineNum, err)
+					}
+					indices[i] = int(v.NumVal)
+				}
+				if err := interp.setArray(target.Name, indices, val); err != nil {
+					return false, fmt.Errorf("line %d: %w", lineNum, err)
+				}
+			}
 		}
 		return false, nil
 
@@ -672,6 +722,10 @@ func (interp *Interpreter) evalExpression(expr parser.Expression) (Value, error)
 		}
 		if val, ok := interp.vars[e.Name]; ok {
 			return val, nil
+		}
+		// String variables (ending with $) default to ""
+		if strings.HasSuffix(e.Name, "$") {
+			return StrValue(""), nil
 		}
 		return NumValue(0), nil
 	case *parser.BinaryExpression:
@@ -953,7 +1007,7 @@ var builtinFuncs = map[string]bool{
 	"CHR$": true, "ASC": true, "LEN": true, "LEFT$": true, "RIGHT$": true, "MID$": true,
 	"STR$": true, "VAL": true, "INSTR": true, "SPACE$": true, "STRING$": true,
 	"TAB": true, "SPC": true,
-	"INPUT$": true,
+	"INPUT$": true, "INP": true,
 }
 
 func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression) (Value, error, bool) {
@@ -1095,16 +1149,31 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 		if n <= 0 {
 			return StrValue(""), nil, true
 		}
+		// Try to put terminal in raw mode (no echo, no line buffering)
+		if f, ok := interp.input.(*os.File); ok {
+			fd := int(f.Fd())
+			if oldState, err := term.MakeRaw(fd); err == nil {
+				defer term.Restore(fd, oldState)
+			}
+		}
 		buf := make([]byte, n)
 		total := 0
 		for total < n {
 			nn, err := interp.input.Read(buf[total:])
+			for i := 0; i < nn; i++ {
+				if buf[total+i] == 0x03 { // Ctrl+C
+					return Value{}, fmt.Errorf("interrupted"), true
+				}
+			}
 			total += nn
 			if err != nil {
 				break
 			}
 		}
 		return StrValue(string(buf[:total])), nil, true
+	case "INP":
+		// INP(port) — I/O port read, not applicable; return 0
+		return NumValue(0), nil, true
 	case "CHR$":
 		return StrValue(string(rune(int(val.NumVal)))), nil, true
 	case "ASC":

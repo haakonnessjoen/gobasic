@@ -4,24 +4,39 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"gobasic/interpreter"
 	"gobasic/parser"
+	"gobasic/terminal"
 )
 
 func main() {
 	var source string
 	var baseDir string
+	var termMode bool
 
-	if len(os.Args) > 1 {
-		data, err := os.ReadFile(os.Args[1])
+	// Parse flags and collect file args
+	var files []string
+	for i := 1; i < len(os.Args); i++ {
+		switch os.Args[i] {
+		case "-t", "--terminal":
+			termMode = true
+		default:
+			files = append(files, os.Args[i])
+		}
+	}
+
+	if len(files) > 0 {
+		data, err := os.ReadFile(files[0])
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
 		source = string(data)
-		baseDir = filepath.Dir(os.Args[1])
+		baseDir = filepath.Dir(files[0])
 	} else {
 		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
@@ -41,11 +56,25 @@ func main() {
 
 	// Open /dev/tty for INPUT when source comes from stdin
 	var tty *os.File
-	if len(os.Args) <= 1 {
+	if len(files) == 0 {
 		tty, _ = os.Open("/dev/tty")
 		if tty != nil {
 			defer tty.Close()
 		}
+	}
+
+	// Set up terminal cleanup on Ctrl+C
+	var cpmWriter *terminal.CPMWriter
+	if termMode {
+		cpmWriter = terminal.NewCPMWriter(os.Stdout)
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+		go func() {
+			<-sig
+			cpmWriter.Reset()
+			fmt.Fprintln(os.Stderr)
+			os.Exit(1)
+		}()
 	}
 
 	// Run loop: handles CHAIN by loading a new program and re-running
@@ -69,6 +98,9 @@ func main() {
 		if tty != nil {
 			interp.SetInput(tty)
 		}
+		if cpmWriter != nil {
+			interp.SetOutput(cpmWriter)
+		}
 
 		// Transfer COMMON variables from previous CHAIN
 		if commonVars != nil {
@@ -83,6 +115,9 @@ func main() {
 
 		err := interp.Run()
 		if err == nil {
+			if cpmWriter != nil {
+				cpmWriter.Reset()
+			}
 			break
 		}
 
@@ -108,6 +143,9 @@ func main() {
 			continue
 		}
 
+		if cpmWriter != nil {
+			cpmWriter.Reset()
+		}
 		fmt.Fprintf(os.Stderr, "runtime error: %v\n", err)
 		os.Exit(1)
 	}

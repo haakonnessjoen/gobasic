@@ -10,20 +10,22 @@ var result *Program
 %}
 
 %union {
-	num        float64
-	str        string
-	line       *Line
-	lines      []*Line
-	stmt       Statement
-	expr       Expression
-	program    *Program
-	printitems []PrintItem
-	printitem  PrintItem
-	idents     []string
-	exprs      []Expression
-	arraydecls []ArrayDecl
-	arraydecl  ArrayDecl
-	nums       []int
+	num         float64
+	str         string
+	line        *Line
+	lines       []*Line
+	stmt        Statement
+	expr        Expression
+	program     *Program
+	printitems  []PrintItem
+	printitem   PrintItem
+	idents      []string
+	exprs       []Expression
+	arraydecls  []ArrayDecl
+	arraydecl   ArrayDecl
+	nums        []int
+	readtargets []ReadTarget
+	readtarget  ReadTarget
 }
 
 %token <num> NUMBER
@@ -58,6 +60,8 @@ var result *Program
 %type <exprs>  expr_list
 %type <arraydecls> dim_list
 %type <arraydecl>  dim_item
+%type <readtargets> read_list
+%type <readtarget>  read_target
 %type <nums> number_list
 
 %%
@@ -177,13 +181,13 @@ statement:
 	{
 		$$ = &IfStatement{Condition: $2, Consequent: &GosubStatement{Target: int($4)}}
 	}
-	| INPUT IDENT
+	| INPUT ident_list
 	{
-		$$ = &InputStatement{Variable: $2}
+		$$ = &InputStatement{Variables: $2}
 	}
-	| INPUT STRING ';' IDENT
+	| INPUT STRING ';' ident_list
 	{
-		$$ = &InputStatement{Prompt: $2, Variable: $4}
+		$$ = &InputStatement{Prompt: $2, Variables: $4}
 	}
 	| FOR IDENT '=' expression TO expression
 	{
@@ -217,9 +221,9 @@ statement:
 	{
 		$$ = &RemStatement{}
 	}
-	| READ ident_list
+	| READ read_list
 	{
-		$$ = &ReadStatement{Variables: $2}
+		$$ = &ReadStatement{Targets: $2}
 	}
 	| DATA expr_list
 	{
@@ -414,6 +418,28 @@ dim_item:
 	IDENT '(' expr_list ')'
 	{
 		$$ = ArrayDecl{Name: $1, Dimensions: $3}
+	}
+	;
+
+read_list:
+	read_target
+	{
+		$$ = []ReadTarget{$1}
+	}
+	| read_list ',' read_target
+	{
+		$$ = append($1, $3)
+	}
+	;
+
+read_target:
+	IDENT
+	{
+		$$ = ReadTarget{Name: $1}
+	}
+	| IDENT '(' expr_list ')'
+	{
+		$$ = ReadTarget{Name: $1, Indices: $3}
 	}
 	;
 

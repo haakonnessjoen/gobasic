@@ -113,10 +113,10 @@ type IfStatement struct {
 func (s *IfStatement) nodeType() string  { return "If" }
 func (s *IfStatement) statementNode()    {}
 
-// InputStatement: INPUT ["prompt";] variable
+// InputStatement: INPUT ["prompt";] var1 [, var2, ...]
 type InputStatement struct {
-	Prompt   string // optional prompt string, empty if none
-	Variable string
+	Prompt    string   // optional prompt string, empty if none
+	Variables []string // one or more variables to read into
 }
 
 func (s *InputStatement) nodeType() string  { return "Input" }
@@ -167,9 +167,15 @@ type RemStatement struct{}
 func (s *RemStatement) nodeType() string { return "Rem" }
 func (s *RemStatement) statementNode()   {}
 
-// ReadStatement: READ var1, var2, ...
+// ReadTarget is a variable or array element to read into.
+type ReadTarget struct {
+	Name    string       // variable name
+	Indices []Expression // nil for simple variables, non-nil for array elements
+}
+
+// ReadStatement: READ var1, var2, A$(I), ...
 type ReadStatement struct {
-	Variables []string
+	Targets []ReadTarget
 }
 
 func (s *ReadStatement) nodeType() string { return "Read" }
