@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand"
 	"os"
 	"sort"
 	"strconv"
@@ -40,6 +41,7 @@ type Interpreter struct {
 	vars      map[string]Value
 	arrays    map[string]*BasicArray
 	fns       map[string]*parser.DefFnStatement
+	rng       *rand.Rand
 	forStack   []forFrame
 	whileStack []whileFrame
 	callStack  []int
@@ -57,6 +59,7 @@ func New(program *parser.Program) *Interpreter {
 		vars:    make(map[string]Value),
 		arrays:  make(map[string]*BasicArray),
 		fns:     make(map[string]*parser.DefFnStatement),
+		rng:     rand.New(rand.NewSource(0)),
 	}
 
 	for _, line := range program.Lines {
@@ -432,6 +435,18 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		interp.pc = frame.loopPC // jump back to WHILE (it will re-push if truthy)
 		return true, nil
 
+	case *parser.RandomizeStatement:
+		if s.Seed != nil {
+			val, err := interp.evalExpression(s.Seed)
+			if err != nil {
+				return false, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			interp.rng = rand.New(rand.NewSource(int64(val.NumVal)))
+		} else {
+			interp.rng = rand.New(rand.NewSource(0))
+		}
+		return false, nil
+
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)
 	}
@@ -459,6 +474,10 @@ func (interp *Interpreter) evalExpression(expr parser.Expression) (Value, error)
 	case *parser.UnaryExpression:
 		return interp.evalUnary(e)
 	case *parser.ArrayAccessExpression:
+		// Check built-in functions first
+		if result, err, ok := interp.callBuiltinFunc(e.Name, e.Indices); ok {
+			return result, err
+		}
 		// Check user-defined functions (FN prefix)
 		if strings.HasPrefix(e.Name, "FN") {
 			if fn, ok := interp.fns[e.Name]; ok {
@@ -546,15 +565,17 @@ func (interp *Interpreter) evalBinary(e *parser.BinaryExpression) (Value, error)
 	case "^":
 		return NumValue(math.Pow(l, r)), nil
 	case "\\":
-		if int(r) == 0 {
+		ri := int64(math.Round(r))
+		if ri == 0 {
 			return Value{}, fmt.Errorf("division by zero")
 		}
-		return NumValue(float64(int(l) / int(r))), nil
+		return NumValue(float64(int64(math.Round(l)) / ri)), nil
 	case "MOD":
-		if int(r) == 0 {
+		ri := int64(math.Round(r))
+		if ri == 0 {
 			return Value{}, fmt.Errorf("division by zero")
 		}
-		return NumValue(float64(int(l) % int(r))), nil
+		return NumValue(float64(int64(math.Round(l)) % ri)), nil
 	case "=":
 		return boolVal(l == r), nil
 	case "<>":
@@ -703,4 +724,59 @@ func (interp *Interpreter) callUserFunc(fn *parser.DefFnStatement, args []parser
 		}
 	}
 	return result, err
+}
+
+var builtinFuncs = map[string]bool{
+	"INT": true, "FIX": true, "ABS": true, "SGN": true,
+	"SQR": true, "SIN": true, "COS": true, "TAN": true,
+	"ATN": true, "LOG": true, "EXP": true, "RND": true,
+}
+
+func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression) (Value, error, bool) {
+	if !builtinFuncs[name] {
+		return Value{}, nil, false
+	}
+	if len(args) != 1 {
+		return Value{}, fmt.Errorf("%s: expected 1 argument, got %d", name, len(args)), true
+	}
+	val, err := interp.evalExpression(args[0])
+	if err != nil {
+		return Value{}, err, true
+	}
+	x := val.NumVal
+
+	var result float64
+	switch name {
+	case "INT":
+		result = math.Floor(x)
+	case "FIX":
+		result = math.Trunc(x)
+	case "ABS":
+		result = math.Abs(x)
+	case "SGN":
+		if x < 0 {
+			result = -1
+		} else if x > 0 {
+			result = 1
+		} else {
+			result = 0
+		}
+	case "SQR":
+		result = math.Sqrt(x)
+	case "SIN":
+		result = math.Sin(x)
+	case "COS":
+		result = math.Cos(x)
+	case "TAN":
+		result = math.Tan(x)
+	case "ATN":
+		result = math.Atan(x)
+	case "LOG":
+		result = math.Log(x)
+	case "EXP":
+		result = math.Exp(x)
+	case "RND":
+		result = interp.rng.Float64()
+	}
+	return NumValue(result), nil, true
 }

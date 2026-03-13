@@ -544,6 +544,21 @@ func TestModOperator(t *testing.T) {
 	}
 }
 
+func TestIntegerDivisionRounds(t *testing.T) {
+	out := runProgram(t, "10 PRINT 7.6\\2\n", 100)
+	if out != "4\n" {
+		t.Errorf("got %q, want %q", out, "4\n")
+	}
+}
+
+func TestModPrecedence(t *testing.T) {
+	// * binds tighter than MOD: 10 * 2 MOD 3 = (10*2) MOD 3 = 20 MOD 3 = 2
+	out := runProgram(t, "10 PRINT 10 * 2 MOD 3\n", 100)
+	if out != "2\n" {
+		t.Errorf("got %q, want %q", out, "2\n")
+	}
+}
+
 func TestGotoUndefinedLine(t *testing.T) {
 	program, errors := parser.Parse("10 GOTO 99\n")
 	if len(errors) > 0 {
@@ -559,5 +574,47 @@ func TestGotoUndefinedLine(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "99") {
 		t.Errorf("error should mention target line 99: %v", err)
+	}
+}
+
+func TestIntFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT INT(3.7)\n", 100)
+	if out != "3\n" {
+		t.Errorf("got %q, want %q", out, "3\n")
+	}
+}
+
+func TestIntFunctionNegative(t *testing.T) {
+	out := runProgram(t, "10 PRINT INT(-3.2)\n", 100)
+	if out != "-4\n" {
+		t.Errorf("got %q, want %q", out, "-4\n")
+	}
+}
+
+func TestAbsFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT ABS(-5)\n", 100)
+	if out != "5\n" {
+		t.Errorf("got %q, want %q", out, "5\n")
+	}
+}
+
+func TestSqrFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT SQR(16)\n", 100)
+	if out != "4\n" {
+		t.Errorf("got %q, want %q", out, "4\n")
+	}
+}
+
+func TestSgnFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT SGN(-5)\n20 PRINT SGN(0)\n30 PRINT SGN(5)\n", 100)
+	if out != "-1\n0\n1\n" {
+		t.Errorf("got %q, want %q", out, "-1\n0\n1\n")
+	}
+}
+
+func TestRndWithRandomize(t *testing.T) {
+	out := runProgram(t, "10 RANDOMIZE 42\n20 X = RND(1)\n30 IF X > 0 AND X < 1 THEN PRINT \"ok\"\n", 100)
+	if out != "ok\n" {
+		t.Errorf("got %q, want %q", out, "ok\n")
 	}
 }

@@ -254,3 +254,10 @@ type DefFnStatement struct {
 }
 func (s *DefFnStatement) nodeType() string { return "DefFn" }
 func (s *DefFnStatement) statementNode()   {}
+
+// RandomizeStatement: RANDOMIZE [seed]
+type RandomizeStatement struct {
+	Seed Expression // nil = use fixed default seed
+}
+func (s *RandomizeStatement) nodeType() string { return "Randomize" }
+func (s *RandomizeStatement) statementNode()   {}

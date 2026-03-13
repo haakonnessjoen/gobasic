@@ -28,7 +28,7 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT
 %token MOD
@@ -39,7 +39,8 @@ var result *Program
 %left '=' '<' '>' LTEQ GTEQ NOTEQ
 %left '+' '-'
 %left MOD
-%left '*' '/' '\\'
+%left '\\'
+%left '*' '/'
 %right '^'
 %right UMINUS
 
@@ -211,6 +212,14 @@ statement:
 	| DEF IDENT '=' expression
 	{
 		$$ = &DefFnStatement{Name: $2, Body: $4}
+	}
+	| RANDOMIZE expression
+	{
+		$$ = &RandomizeStatement{Seed: $2}
+	}
+	| RANDOMIZE
+	{
+		$$ = &RandomizeStatement{}
 	}
 	;
 
@@ -426,8 +435,9 @@ var TokenTypes = map[string]int{
 	"ON":      ON,
 	"WHILE": WHILE,
 	"WEND":  WEND,
-	"DEF":   DEF,
-	"MOD":   MOD,
+	"DEF":       DEF,
+	"MOD":       MOD,
+	"RANDOMIZE": RANDOMIZE,
 }
 
 type basicLex struct {
