@@ -28,11 +28,14 @@ var result *Program
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING
 %token LTEQ GTEQ NOTEQ
-%token AND OR NOT
+%token AND OR NOT XOR EQV IMP
 %token MOD
 
+%left IMP
+%left EQV
+%left XOR
 %left OR
 %left AND
 %right NOT
@@ -47,7 +50,7 @@ var result *Program
 %type <program> program
 %type <lines>   lines
 %type <line>    line
-%type <stmt>    statement
+%type <stmt>    statement statement_list
 %type <expr>    expression
 %type <printitems> print_list
 %type <printitem>  print_item
@@ -86,13 +89,30 @@ line:
 	{
 		$$ = nil
 	}
-	| NUMBER statement NEWLINE
+	| NUMBER statement_list NEWLINE
 	{
 		$$ = &Line{Number: int($1), Statement: $2}
 	}
-	| NUMBER statement
+	| NUMBER statement_list
 	{
 		$$ = &Line{Number: int($1), Statement: $2}
+	}
+	;
+
+statement_list:
+	statement
+	{
+		$$ = $1
+	}
+	| statement_list ':' statement
+	{
+		// Build or extend a CompoundStatement
+		if cs, ok := $1.(*CompoundStatement); ok {
+			cs.Statements = append(cs.Statements, $3)
+			$$ = cs
+		} else {
+			$$ = &CompoundStatement{Statements: []Statement{$1, $3}}
+		}
 	}
 	;
 
@@ -104,6 +124,14 @@ statement:
 	| PRINT print_list
 	{
 		$$ = &PrintStatement{Items: $2}
+	}
+	| PRINT USING expression ';' expr_list
+	{
+		$$ = &PrintUsingStatement{Format: $3, Items: $5}
+	}
+	| PRINT USING expression ';' expr_list ';'
+	{
+		$$ = &PrintUsingStatement{Format: $3, Items: $5}
 	}
 	| GOTO NUMBER
 	{
@@ -117,13 +145,25 @@ statement:
 	{
 		$$ = &LetStatement{Variable: $1, Value: $3}
 	}
-	| IF expression THEN statement ELSE statement
+	| IF expression THEN statement_list ELSE statement_list
 	{
 		$$ = &IfStatement{Condition: $2, Consequent: $4, Alternative: $6}
 	}
-	| IF expression THEN statement
+	| IF expression THEN statement_list
 	{
 		$$ = &IfStatement{Condition: $2, Consequent: $4}
+	}
+	| IF expression THEN NUMBER
+	{
+		$$ = &IfStatement{Condition: $2, Consequent: &GotoStatement{Target: int($4)}}
+	}
+	| IF expression GOTO NUMBER
+	{
+		$$ = &IfStatement{Condition: $2, Consequent: &GotoStatement{Target: int($4)}}
+	}
+	| IF expression GOSUB NUMBER
+	{
+		$$ = &IfStatement{Condition: $2, Consequent: &GosubStatement{Target: int($4)}}
 	}
 	| INPUT IDENT
 	{
@@ -220,6 +260,42 @@ statement:
 	| RANDOMIZE
 	{
 		$$ = &RandomizeStatement{}
+	}
+	| STOP
+	{
+		$$ = &StopStatement{}
+	}
+	| SWAP IDENT ',' IDENT
+	{
+		$$ = &SwapStatement{Var1: $2, Var2: $4}
+	}
+	| LINE INPUT IDENT
+	{
+		$$ = &LineInputStatement{Variable: $3}
+	}
+	| LINE INPUT STRING ';' IDENT
+	{
+		$$ = &LineInputStatement{Prompt: $3, Variable: $5}
+	}
+	| CLS
+	{
+		$$ = &ClsStatement{}
+	}
+	| ON ERROR GOTO NUMBER
+	{
+		$$ = &OnErrorGotoStatement{Target: int($4)}
+	}
+	| RESUME
+	{
+		$$ = &ResumeStatement{}
+	}
+	| RESUME NEXT
+	{
+		$$ = &ResumeStatement{Next: true}
+	}
+	| RESUME NUMBER
+	{
+		$$ = &ResumeStatement{Target: int($2)}
 	}
 	;
 
@@ -369,6 +445,18 @@ expression:
 	{
 		$$ = &BinaryExpression{Left: $1, Operator: "OR", Right: $3}
 	}
+	| expression XOR expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "XOR", Right: $3}
+	}
+	| expression EQV expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "EQV", Right: $3}
+	}
+	| expression IMP expression
+	{
+		$$ = &BinaryExpression{Left: $1, Operator: "IMP", Right: $3}
+	}
 	| NOT expression
 	{
 		$$ = &UnaryExpression{Operator: "NOT", Operand: $2}
@@ -438,6 +526,16 @@ var TokenTypes = map[string]int{
 	"DEF":       DEF,
 	"MOD":       MOD,
 	"RANDOMIZE": RANDOMIZE,
+	"STOP":      STOP,
+	"SWAP":      SWAP,
+	"LINE":      LINE,
+	"CLS":       CLS,
+	"XOR":       XOR,
+	"EQV":       EQV,
+	"IMP":       IMP,
+	"ERROR":     ERROR,
+	"RESUME":    RESUME,
+	"USING":     USING,
 }
 
 type basicLex struct {

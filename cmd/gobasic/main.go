@@ -40,6 +40,17 @@ func main() {
 	}
 
 	interp := interpreter.New(program)
+
+	// If source was read from stdin, INPUT needs a separate reader.
+	// Try /dev/tty for interactive input.
+	if len(os.Args) <= 1 {
+		tty, err := os.Open("/dev/tty")
+		if err == nil {
+			defer tty.Close()
+			interp.SetInput(tty)
+		}
+	}
+
 	if err := interp.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "runtime error: %v\n", err)
 		os.Exit(1)

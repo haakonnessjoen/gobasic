@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"time"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,10 +31,34 @@ type whileFrame struct {
 	loopPC int // pc index of the WHILE line itself (to re-check condition)
 }
 
+type execStep struct {
+	lineNum int
+	stmt    any // parser.Statement or internal jump types
+}
+
+// Internal step types for flattened IF statements (not part of parser AST)
+type condFalseJump struct {
+	cond   parser.Expression
+	target int // step index to jump to if cond is falsy
+}
+
+type uncondJump struct {
+	target int // step index to jump to
+}
+
+// stopError is a sentinel for STOP statements (not caught by ON ERROR GOTO)
+type stopError struct {
+	lineNum int
+}
+
+func (e *stopError) Error() string {
+	return fmt.Sprintf("Break in line %d", e.lineNum)
+}
+
 type Interpreter struct {
 	program  *parser.Program
-	lines    map[int]*parser.Line
-	order    []int
+	steps    []execStep
+	lineMap  map[int]int // line number → first step index
 	pc       int
 	output   io.Writer
 	input    io.Reader
@@ -42,31 +67,43 @@ type Interpreter struct {
 	arrays    map[string]*BasicArray
 	fns       map[string]*parser.DefFnStatement
 	rng       *rand.Rand
+	lastRnd   float64
 	forStack   []forFrame
 	whileStack []whileFrame
 	callStack  []int
 	col       int
 	dataList  []Value
 	dataPtr   int
+	errorHandler int // step index of ON ERROR GOTO target (-1 = none)
+	errorPC      int // pc where error occurred (for RESUME)
 }
 
 func New(program *parser.Program) *Interpreter {
 	interp := &Interpreter{
-		program: program,
-		lines:   make(map[int]*parser.Line),
-		output:  os.Stdout,
-		input:   os.Stdin,
-		vars:    make(map[string]Value),
-		arrays:  make(map[string]*BasicArray),
-		fns:     make(map[string]*parser.DefFnStatement),
-		rng:     rand.New(rand.NewSource(0)),
+		program:      program,
+		lineMap:      make(map[int]int),
+		output:       os.Stdout,
+		input:        os.Stdin,
+		vars:         make(map[string]Value),
+		arrays:       make(map[string]*BasicArray),
+		fns:          make(map[string]*parser.DefFnStatement),
+		rng:          rand.New(rand.NewSource(0)),
+		errorHandler: -1,
 	}
 
+	// Sort lines by number, then flatten compounds into individual steps
+	lineNums := make([]int, 0, len(program.Lines))
+	linesByNum := make(map[int]*parser.Line)
 	for _, line := range program.Lines {
-		interp.lines[line.Number] = line
-		interp.order = append(interp.order, line.Number)
+		linesByNum[line.Number] = line
+		lineNums = append(lineNums, line.Number)
 	}
-	sort.Ints(interp.order)
+	sort.Ints(lineNums)
+
+	for _, num := range lineNums {
+		interp.lineMap[num] = len(interp.steps)
+		interp.flattenStmt(num, linesByNum[num].Statement)
+	}
 
 	return interp
 }
@@ -79,13 +116,49 @@ func (interp *Interpreter) SetInput(r io.Reader) {
 	interp.input = r
 }
 
+func (interp *Interpreter) flattenStmt(lineNum int, stmt parser.Statement) {
+	switch s := stmt.(type) {
+	case *parser.CompoundStatement:
+		for _, sub := range s.Statements {
+			interp.flattenStmt(lineNum, sub)
+		}
+	case *parser.IfStatement:
+		// Emit conditional jump: if condition is falsy, skip THEN branch
+		jumpIdx := len(interp.steps)
+		interp.steps = append(interp.steps, execStep{lineNum: lineNum, stmt: &condFalseJump{cond: s.Condition}})
+
+		// Flatten THEN branch
+		interp.flattenStmt(lineNum, s.Consequent)
+
+		if s.Alternative != nil {
+			// Emit unconditional jump to skip ELSE branch
+			elseJumpIdx := len(interp.steps)
+			interp.steps = append(interp.steps, execStep{lineNum: lineNum, stmt: &uncondJump{}})
+
+			// Fix up the conditional jump target to ELSE start
+			interp.steps[jumpIdx].stmt.(*condFalseJump).target = len(interp.steps)
+
+			// Flatten ELSE branch
+			interp.flattenStmt(lineNum, s.Alternative)
+
+			// Fix up the unconditional jump target to after ELSE
+			interp.steps[elseJumpIdx].stmt.(*uncondJump).target = len(interp.steps)
+		} else {
+			// Fix up the conditional jump target to after THEN
+			interp.steps[jumpIdx].stmt.(*condFalseJump).target = len(interp.steps)
+		}
+	default:
+		interp.steps = append(interp.steps, execStep{lineNum: lineNum, stmt: stmt})
+	}
+}
+
 func (interp *Interpreter) Run() error {
 	return interp.RunWithLimit(0)
 }
 
 // RunWithLimit executes the program. If maxSteps > 0, it stops after that many steps.
 func (interp *Interpreter) RunWithLimit(maxSteps int) error {
-	if len(interp.order) == 0 {
+	if len(interp.steps) == 0 {
 		return nil
 	}
 
@@ -96,20 +169,16 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 	// Pre-execution: collect all DATA values
 	interp.dataList = nil
 	interp.dataPtr = 0
-	for _, lineNum := range interp.order {
-		line := interp.lines[lineNum]
-		if ds, ok := line.Statement.(*parser.DataStatement); ok {
+	for _, step := range interp.steps {
+		if ds, ok := step.stmt.(*parser.DataStatement); ok {
 			for _, expr := range ds.Values {
-				val, err := interp.evalExpression(expr)
-				if err != nil {
-					return fmt.Errorf("line %d: DATA: %w", lineNum, err)
-				}
+				val, _ := interp.evalExpression(expr)
 				interp.dataList = append(interp.dataList, val)
 			}
 		}
 	}
 
-	for interp.pc < len(interp.order) {
+	for interp.pc < len(interp.steps) {
 		if maxSteps > 0 {
 			steps++
 			if steps > maxSteps {
@@ -117,11 +186,16 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 			}
 		}
 
-		lineNum := interp.order[interp.pc]
-		line := interp.lines[lineNum]
+		step := interp.steps[interp.pc]
 
-		jumped, err := interp.execStatement(line.Statement, lineNum)
+		jumped, err := interp.execStatement(step.stmt, step.lineNum)
 		if err != nil {
+			if _, ok := err.(*stopError); !ok && interp.errorHandler >= 0 {
+				interp.vars["ERL"] = NumValue(float64(step.lineNum))
+				interp.errorPC = interp.pc
+				interp.pc = interp.errorHandler
+				continue
+			}
 			return err
 		}
 
@@ -133,8 +207,24 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 	return nil
 }
 
-func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (jumped bool, err error) {
+
+func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, err error) {
 	switch s := stmt.(type) {
+	case *condFalseJump:
+		cond, err := interp.evalExpression(s.cond)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		if !cond.IsTruthy() {
+			interp.pc = s.target
+			return true, nil
+		}
+		return false, nil
+
+	case *uncondJump:
+		interp.pc = s.target
+		return true, nil
+
 	case *parser.PrintStatement:
 		if len(s.Items) == 0 {
 			fmt.Fprintln(interp.output)
@@ -174,18 +264,6 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		}
 		interp.pc = idx
 		return true, nil
-
-	case *parser.IfStatement:
-		cond, err := interp.evalExpression(s.Condition)
-		if err != nil {
-			return false, fmt.Errorf("line %d: %w", lineNum, err)
-		}
-		if cond.IsTruthy() {
-			return interp.execStatement(s.Consequent, lineNum)
-		} else if s.Alternative != nil {
-			return interp.execStatement(s.Alternative, lineNum)
-		}
-		return false, nil
 
 	case *parser.LetStatement:
 		val, err := interp.evalExpression(s.Value)
@@ -302,7 +380,7 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		return true, nil
 
 	case *parser.EndStatement:
-		interp.pc = len(interp.order) // jump past end
+		interp.pc = len(interp.steps) // jump past end
 		return true, nil
 
 	case *parser.RemStatement:
@@ -404,12 +482,12 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 		}
 		// Condition false: skip to matching WEND
 		depth := 1
-		for i := interp.pc + 1; i < len(interp.order); i++ {
-			stmt := interp.lines[interp.order[i]].Statement
-			if _, ok := stmt.(*parser.WhileStatement); ok {
+		for i := interp.pc + 1; i < len(interp.steps); i++ {
+			s := interp.steps[i].stmt
+			if _, ok := s.(*parser.WhileStatement); ok {
 				depth++
 			}
-			if _, ok := stmt.(*parser.WendStatement); ok {
+			if _, ok := s.(*parser.WendStatement); ok {
 				depth--
 				if depth == 0 {
 					interp.pc = i + 1
@@ -443,9 +521,65 @@ func (interp *Interpreter) execStatement(stmt parser.Statement, lineNum int) (ju
 			}
 			interp.rng = rand.New(rand.NewSource(int64(val.NumVal)))
 		} else {
-			interp.rng = rand.New(rand.NewSource(0))
+			interp.rng = rand.New(rand.NewSource(time.Now().UnixNano()))
 		}
 		return false, nil
+
+	case *parser.ClsStatement:
+		fmt.Fprint(interp.output, "\033[2J\033[H")
+		interp.col = 0
+		return false, nil
+
+	case *parser.StopStatement:
+		return false, &stopError{lineNum: lineNum}
+
+	case *parser.SwapStatement:
+		v1 := interp.vars[s.Var1]
+		v2 := interp.vars[s.Var2]
+		interp.vars[s.Var1] = v2
+		interp.vars[s.Var2] = v1
+		return false, nil
+
+	case *parser.LineInputStatement:
+		if s.Prompt != "" {
+			fmt.Fprint(interp.output, s.Prompt)
+		}
+		if !interp.scanner.Scan() {
+			return false, fmt.Errorf("line %d: LINE INPUT: unexpected end of input", lineNum)
+		}
+		interp.vars[s.Variable] = StrValue(interp.scanner.Text())
+		return false, nil
+
+	case *parser.OnErrorGotoStatement:
+		if s.Target == 0 {
+			interp.errorHandler = -1
+		} else {
+			idx := interp.findLineIndex(s.Target)
+			if idx < 0 {
+				return false, fmt.Errorf("line %d: ON ERROR GOTO target %d not found", lineNum, s.Target)
+			}
+			interp.errorHandler = idx
+		}
+		return false, nil
+
+	case *parser.ResumeStatement:
+		if s.Next {
+			interp.pc = interp.errorPC + 1
+			return true, nil
+		}
+		if s.Target > 0 {
+			idx := interp.findLineIndex(s.Target)
+			if idx < 0 {
+				return false, fmt.Errorf("line %d: RESUME target %d not found", lineNum, s.Target)
+			}
+			interp.pc = idx
+			return true, nil
+		}
+		interp.pc = interp.errorPC
+		return true, nil
+
+	case *parser.PrintUsingStatement:
+		return interp.execPrintUsing(s, lineNum)
 
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)
@@ -464,6 +598,10 @@ func (interp *Interpreter) evalExpression(expr parser.Expression) (Value, error)
 				return interp.callUserFunc(fn, nil)
 			}
 			return Value{}, fmt.Errorf("undefined function: %s", e.Name)
+		}
+		// Allow no-arg builtin calls (e.g., RND without parens)
+		if builtinFuncs[e.Name] {
+			return interp.callBuiltinNoArgs(e.Name)
 		}
 		if val, ok := interp.vars[e.Name]; ok {
 			return val, nil
@@ -588,6 +726,12 @@ func (interp *Interpreter) evalBinary(e *parser.BinaryExpression) (Value, error)
 		return boolVal(l <= r), nil
 	case ">=":
 		return boolVal(l >= r), nil
+	case "XOR":
+		return NumValue(float64(int64(math.Round(l)) ^ int64(math.Round(r)))), nil
+	case "EQV":
+		return NumValue(float64(^(int64(math.Round(l)) ^ int64(math.Round(r))))), nil
+	case "IMP":
+		return NumValue(float64(^int64(math.Round(l)) | int64(math.Round(r)))), nil
 	default:
 		return Value{}, fmt.Errorf("unknown operator: %s", e.Operator)
 	}
@@ -684,10 +828,8 @@ func flatIndex(arr *BasicArray, indices []int) (int, error) {
 }
 
 func (interp *Interpreter) findLineIndex(lineNum int) int {
-	for i, n := range interp.order {
-		if n == lineNum {
-			return i
-		}
+	if idx, ok := interp.lineMap[lineNum]; ok {
+		return idx
 	}
 	return -1
 }
@@ -726,16 +868,150 @@ func (interp *Interpreter) callUserFunc(fn *parser.DefFnStatement, args []parser
 	return result, err
 }
 
+func (interp *Interpreter) callBuiltinNoArgs(name string) (Value, error) {
+	switch name {
+	case "RND":
+		// RND without parens is equivalent to RND(1)
+		interp.lastRnd = interp.rng.Float64()
+		return NumValue(interp.lastRnd), nil
+	default:
+		return Value{}, fmt.Errorf("%s: missing argument", name)
+	}
+}
+
 var builtinFuncs = map[string]bool{
 	"INT": true, "FIX": true, "ABS": true, "SGN": true,
 	"SQR": true, "SIN": true, "COS": true, "TAN": true,
 	"ATN": true, "LOG": true, "EXP": true, "RND": true,
+	"CHR$": true, "ASC": true, "LEN": true, "LEFT$": true, "RIGHT$": true, "MID$": true,
+	"STR$": true, "VAL": true, "INSTR": true, "SPACE$": true, "STRING$": true,
+	"TAB": true, "SPC": true,
 }
 
 func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression) (Value, error, bool) {
 	if !builtinFuncs[name] {
 		return Value{}, nil, false
 	}
+
+	// Multi-arg builtins
+	switch name {
+	case "LEFT$":
+		if len(args) != 2 {
+			return Value{}, fmt.Errorf("LEFT$: expected 2 arguments, got %d", len(args)), true
+		}
+		sVal, err := interp.evalExpression(args[0])
+		if err != nil {
+			return Value{}, err, true
+		}
+		nVal, err := interp.evalExpression(args[1])
+		if err != nil {
+			return Value{}, err, true
+		}
+		s := sVal.StrVal
+		n := int(nVal.NumVal)
+		if n < 0 {
+			return Value{}, fmt.Errorf("LEFT$: illegal function call (negative length)"), true
+		}
+		if n > len(s) {
+			n = len(s)
+		}
+		return StrValue(s[:n]), nil, true
+	case "RIGHT$":
+		if len(args) != 2 {
+			return Value{}, fmt.Errorf("RIGHT$: expected 2 arguments, got %d", len(args)), true
+		}
+		sVal, err := interp.evalExpression(args[0])
+		if err != nil {
+			return Value{}, err, true
+		}
+		nVal, err := interp.evalExpression(args[1])
+		if err != nil {
+			return Value{}, err, true
+		}
+		s := sVal.StrVal
+		n := int(nVal.NumVal)
+		if n < 0 {
+			return Value{}, fmt.Errorf("RIGHT$: illegal function call (negative length)"), true
+		}
+		if n > len(s) {
+			n = len(s)
+		}
+		return StrValue(s[len(s)-n:]), nil, true
+	case "MID$":
+		if len(args) < 2 || len(args) > 3 {
+			return Value{}, fmt.Errorf("MID$: expected 2-3 arguments, got %d", len(args)), true
+		}
+		sVal, err := interp.evalExpression(args[0])
+		if err != nil {
+			return Value{}, err, true
+		}
+		pVal, err := interp.evalExpression(args[1])
+		if err != nil {
+			return Value{}, err, true
+		}
+		s := sVal.StrVal
+		pos := int(pVal.NumVal) - 1 // BASIC-80 MID$ is 1-based
+		if pos < 0 {
+			pos = 0
+		}
+		if pos >= len(s) {
+			return StrValue(""), nil, true
+		}
+		n := len(s) - pos // default: rest of string
+		if len(args) == 3 {
+			nVal, err := interp.evalExpression(args[2])
+			if err != nil {
+				return Value{}, err, true
+			}
+			n = int(nVal.NumVal)
+		}
+		if pos+n > len(s) {
+			n = len(s) - pos
+		}
+		return StrValue(s[pos : pos+n]), nil, true
+	case "INSTR":
+		if len(args) != 2 {
+			return Value{}, fmt.Errorf("INSTR: expected 2 arguments, got %d", len(args)), true
+		}
+		sVal, err := interp.evalExpression(args[0])
+		if err != nil {
+			return Value{}, err, true
+		}
+		tVal, err := interp.evalExpression(args[1])
+		if err != nil {
+			return Value{}, err, true
+		}
+		idx := strings.Index(sVal.StrVal, tVal.StrVal)
+		if idx < 0 {
+			return NumValue(0), nil, true
+		}
+		return NumValue(float64(idx + 1)), nil, true // 1-based
+	case "STRING$":
+		if len(args) != 2 {
+			return Value{}, fmt.Errorf("STRING$: expected 2 arguments, got %d", len(args)), true
+		}
+		nVal, err := interp.evalExpression(args[0])
+		if err != nil {
+			return Value{}, err, true
+		}
+		cVal, err := interp.evalExpression(args[1])
+		if err != nil {
+			return Value{}, err, true
+		}
+		n := int(nVal.NumVal)
+		var ch string
+		if cVal.IsStr {
+			if len(cVal.StrVal) == 0 {
+				return StrValue(""), nil, true
+			}
+			ch = string(cVal.StrVal[0])
+		} else {
+			ch = string(rune(int(cVal.NumVal)))
+		}
+		return StrValue(strings.Repeat(ch, n)), nil, true
+	}
+
+	// Single-arg builtins
 	if len(args) != 1 {
 		return Value{}, fmt.Errorf("%s: expected 1 argument, got %d", name, len(args)), true
 	}
@@ -743,8 +1019,56 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 	if err != nil {
 		return Value{}, err, true
 	}
-	x := val.NumVal
 
+	// String-returning and string-accepting builtins
+	switch name {
+	case "CHR$":
+		return StrValue(string(rune(int(val.NumVal)))), nil, true
+	case "ASC":
+		if !val.IsStr || len(val.StrVal) == 0 {
+			return Value{}, fmt.Errorf("ASC: illegal function call (empty string)"), true
+		}
+		return NumValue(float64(val.StrVal[0])), nil, true
+	case "LEN":
+		return NumValue(float64(len(val.StrVal))), nil, true
+	case "STR$":
+		n := val.NumVal
+		s := strconv.FormatFloat(n, 'f', -1, 64)
+		if n >= 0 {
+			s = " " + s // BASIC-80: leading space for positive numbers
+		}
+		return StrValue(s), nil, true
+	case "VAL":
+		s := strings.TrimSpace(val.StrVal)
+		if s == "" {
+			return NumValue(0), nil, true
+		}
+		n, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return NumValue(0), nil, true // VAL returns 0 for non-numeric strings
+		}
+		return NumValue(n), nil, true
+	case "SPACE$":
+		return StrValue(strings.Repeat(" ", int(val.NumVal))), nil, true
+	case "SPC":
+		n := int(val.NumVal)
+		if n < 0 {
+			n = 0
+		}
+		return StrValue(strings.Repeat(" ", n)), nil, true
+	case "TAB":
+		n := int(val.NumVal) - 1 // TAB is 1-based
+		if n < 0 {
+			n = 0
+		}
+		spaces := 0
+		if n > interp.col {
+			spaces = n - interp.col
+		}
+		return StrValue(strings.Repeat(" ", spaces)), nil, true
+	}
+
+	x := val.NumVal
 	var result float64
 	switch name {
 	case "INT":
@@ -762,6 +1086,9 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 			result = 0
 		}
 	case "SQR":
+		if x < 0 {
+			return Value{}, fmt.Errorf("SQR: illegal function call (negative argument)"), true
+		}
 		result = math.Sqrt(x)
 	case "SIN":
 		result = math.Sin(x)
@@ -772,11 +1099,325 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 	case "ATN":
 		result = math.Atan(x)
 	case "LOG":
+		if x <= 0 {
+			return Value{}, fmt.Errorf("LOG: illegal function call (non-positive argument)"), true
+		}
 		result = math.Log(x)
 	case "EXP":
 		result = math.Exp(x)
 	case "RND":
-		result = interp.rng.Float64()
+		if x < 0 {
+			// Negative: reseed with argument, return first value
+			interp.rng = rand.New(rand.NewSource(int64(x)))
+			interp.lastRnd = interp.rng.Float64()
+		} else if x == 0 {
+			// Zero: return last generated value
+			// (lastRnd is 0 if RND hasn't been called yet)
+		} else {
+			// Positive: return next random number
+			interp.lastRnd = interp.rng.Float64()
+		}
+		result = interp.lastRnd
 	}
 	return NumValue(result), nil, true
+}
+
+// execPrintUsing implements PRINT USING format$; expr1; expr2; ...
+// Format characters:
+//   # = digit position, . = decimal point, , = thousands separator
+//   + = leading/trailing sign, - = trailing negative sign
+//   ** = leading asterisks, $$ = leading dollar, **$ = both
+//   ^^^^ = scientific notation
+//   ! = first char of string, \ \ = fixed-width string, & = full string
+func (interp *Interpreter) execPrintUsing(s *parser.PrintUsingStatement, lineNum int) (bool, error) {
+	fmtVal, err := interp.evalExpression(s.Format)
+	if err != nil {
+		return false, fmt.Errorf("line %d: %w", lineNum, err)
+	}
+	format := fmtVal.StrVal
+
+	vals := make([]Value, len(s.Items))
+	for i, item := range s.Items {
+		v, err := interp.evalExpression(item)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		vals[i] = v
+	}
+
+	vi := 0 // index into vals, cycles if more format fields than values
+	result := &strings.Builder{}
+	i := 0
+	for i < len(format) {
+		ch := format[i]
+
+		// String format: !
+		if ch == '!' {
+			if vi < len(vals) {
+				s := vals[vi].StrVal
+				if len(s) > 0 {
+					result.WriteByte(s[0])
+				} else {
+					result.WriteByte(' ')
+				}
+				vi++
+			}
+			i++
+			continue
+		}
+
+		// String format: & (full string)
+		if ch == '&' {
+			if vi < len(vals) {
+				result.WriteString(vals[vi].StrVal)
+				vi++
+			}
+			i++
+			continue
+		}
+
+		// String format: \ spaces \ (fixed width)
+		if ch == '\\' {
+			width := 2 // minimum width (the two backslashes)
+			j := i + 1
+			for j < len(format) && format[j] == ' ' {
+				j++
+				width++
+			}
+			if j < len(format) && format[j] == '\\' {
+				j++
+				if vi < len(vals) {
+					s := vals[vi].StrVal
+					if len(s) >= width {
+						result.WriteString(s[:width])
+					} else {
+						result.WriteString(s)
+						result.WriteString(strings.Repeat(" ", width-len(s)))
+					}
+					vi++
+				}
+				i = j
+				continue
+			}
+		}
+
+		// Numeric format: starts with #, +, -, ., or *
+		if ch == '#' || ch == '+' || ch == '-' || ch == '*' || ch == '$' {
+			field := interp.parseNumericField(format, i)
+			if field.width > 0 {
+				if vi < len(vals) {
+					result.WriteString(interp.formatNumber(vals[vi], field))
+					vi++
+				}
+				i = field.endPos
+				continue
+			}
+		}
+
+		// Check for lone . starting a numeric format like .###
+		if ch == '.' && i+1 < len(format) && format[i+1] == '#' {
+			field := interp.parseNumericField(format, i)
+			if field.width > 0 {
+				if vi < len(vals) {
+					result.WriteString(interp.formatNumber(vals[vi], field))
+					vi++
+				}
+				i = field.endPos
+				continue
+			}
+		}
+
+		// Literal character
+		if ch == '_' && i+1 < len(format) {
+			// _ = literal next character
+			result.WriteByte(format[i+1])
+			i += 2
+			continue
+		}
+		result.WriteByte(ch)
+		i++
+	}
+
+	fmt.Fprint(interp.output, result.String())
+	fmt.Fprintln(interp.output)
+	interp.col = 0
+	return false, nil
+}
+
+type numField struct {
+	width      int  // total field width
+	decimals   int  // digits after decimal point (-1 = no decimal)
+	leadPlus   bool // + at start
+	trailPlus  bool // + at end
+	trailMinus bool // - at end
+	comma      bool // thousands separator
+	dollar     bool // leading $
+	asterisk   bool // fill with *
+	scientific bool // ^^^^ exponent
+	endPos     int  // position after this field in format string
+}
+
+func (interp *Interpreter) parseNumericField(format string, start int) numField {
+	f := numField{decimals: -1}
+	i := start
+
+	// Leading + or -
+	if i < len(format) && format[i] == '+' {
+		f.leadPlus = true
+		i++
+	}
+
+	// ** or **$ or $$
+	if i+1 < len(format) && format[i] == '*' && format[i+1] == '*' {
+		f.asterisk = true
+		f.width += 2
+		i += 2
+		if i < len(format) && format[i] == '$' {
+			f.dollar = true
+			f.width++
+			i++
+		}
+	} else if i+1 < len(format) && format[i] == '$' && format[i+1] == '$' {
+		f.dollar = true
+		f.width += 2
+		i += 2
+	}
+
+	// # digits before decimal, with optional commas
+	for i < len(format) {
+		if format[i] == '#' {
+			f.width++
+			i++
+		} else if format[i] == ',' {
+			f.comma = true
+			f.width++
+			i++
+		} else {
+			break
+		}
+	}
+
+	// Decimal point and decimals
+	if i < len(format) && format[i] == '.' {
+		f.decimals = 0
+		f.width++ // the dot itself
+		i++
+		for i < len(format) && format[i] == '#' {
+			f.decimals++
+			f.width++
+			i++
+		}
+	}
+
+	// ^^^^ for scientific notation
+	if i+3 < len(format) && format[i:i+4] == "^^^^" {
+		f.scientific = true
+		f.width += 4
+		i += 4
+	}
+
+	// Trailing sign
+	if i < len(format) && format[i] == '+' {
+		f.trailPlus = true
+		f.width++
+		i++
+	} else if i < len(format) && format[i] == '-' {
+		f.trailMinus = true
+		f.width++
+		i++
+	}
+
+	f.endPos = i
+	if f.leadPlus {
+		f.width++
+	}
+	return f
+}
+
+func (interp *Interpreter) formatNumber(val Value, f numField) string {
+	n := val.NumVal
+	negative := n < 0
+	if negative {
+		n = -n
+	}
+
+	if f.scientific {
+		prec := f.decimals
+		if prec < 0 {
+			prec = 2
+		}
+		s := strconv.FormatFloat(val.NumVal, 'E', prec, 64)
+		totalWidth := f.width
+		if len(s) < totalWidth {
+			s = strings.Repeat(" ", totalWidth-len(s)) + s
+		}
+		return s
+	}
+
+	prec := f.decimals
+	if prec < 0 {
+		prec = 0
+	}
+	numStr := strconv.FormatFloat(n, 'f', prec, 64)
+
+	// Add commas if requested
+	if f.comma {
+		parts := strings.SplitN(numStr, ".", 2)
+		intPart := parts[0]
+		// Insert commas from right
+		var commaStr strings.Builder
+		for j, ch := range intPart {
+			pos := len(intPart) - j
+			if pos != len(intPart) && pos%3 == 0 {
+				commaStr.WriteByte(',')
+			}
+			commaStr.WriteRune(ch)
+		}
+		numStr = commaStr.String()
+		if len(parts) > 1 {
+			numStr += "." + parts[1]
+		}
+	}
+
+	// Build prefix/suffix for sign
+	prefix := ""
+	suffix := ""
+	if f.leadPlus {
+		if negative {
+			prefix = "-"
+		} else {
+			prefix = "+"
+		}
+	} else if f.trailPlus {
+		if negative {
+			suffix = "-"
+		} else {
+			suffix = "+"
+		}
+	} else if f.trailMinus {
+		if negative {
+			suffix = "-"
+		} else {
+			suffix = " "
+		}
+	} else if negative {
+		prefix = "-"
+	}
+
+	if f.dollar {
+		prefix = "$" + prefix
+	}
+
+	body := prefix + numStr + suffix
+	totalWidth := f.width
+
+	if len(body) < totalWidth {
+		if f.asterisk {
+			body = strings.Repeat("*", totalWidth-len(body)) + body
+		} else {
+			body = strings.Repeat(" ", totalWidth-len(body)) + body
+		}
+	}
+
+	return body
 }

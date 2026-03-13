@@ -613,8 +613,380 @@ func TestSgnFunction(t *testing.T) {
 }
 
 func TestRndWithRandomize(t *testing.T) {
+	// Verify determinism: same seed produces same value twice
+	out1 := runProgram(t, "10 RANDOMIZE 42\n20 PRINT RND(1)\n", 100)
+	out2 := runProgram(t, "10 RANDOMIZE 42\n20 PRINT RND(1)\n", 100)
+	if out1 != out2 {
+		t.Errorf("same seed produced different values: %q vs %q", out1, out2)
+	}
+	// Verify range (0, 1)
 	out := runProgram(t, "10 RANDOMIZE 42\n20 X = RND(1)\n30 IF X > 0 AND X < 1 THEN PRINT \"ok\"\n", 100)
 	if out != "ok\n" {
 		t.Errorf("got %q, want %q", out, "ok\n")
+	}
+}
+
+func TestRndZeroRepeats(t *testing.T) {
+	// RND(0) should return the last generated value
+	out := runProgram(t, "10 RANDOMIZE 42\n20 X = RND(1)\n30 Y = RND(0)\n40 IF X = Y THEN PRINT \"ok\"\n", 100)
+	if out != "ok\n" {
+		t.Errorf("got %q, want %q", out, "ok\n")
+	}
+}
+
+func TestColonMultiStatement(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"A\": PRINT \"B\": PRINT \"C\"\n", 100)
+	if out != "A\nB\nC\n" {
+		t.Errorf("got %q, want %q", out, "A\nB\nC\n")
+	}
+}
+
+func TestRndWithoutParens(t *testing.T) {
+	// RND without parens should work like RND(1), producing values in (0,1)
+	out := runProgram(t, "10 RANDOMIZE 42\n20 X = INT(RND * 6 + 1)\n30 IF X >= 1 AND X <= 6 THEN PRINT \"ok\"\n", 100)
+	if out != "ok\n" {
+		t.Errorf("got %q, want %q", out, "ok\n")
+	}
+}
+
+func TestColonInIfThen(t *testing.T) {
+	// Colons after THEN should be part of the THEN branch, not top-level
+	out := runProgram(t, "10 X = 1\n20 IF X = 1 THEN PRINT \"A\": PRINT \"B\"\n30 PRINT \"C\"\n", 100)
+	if out != "A\nB\nC\n" {
+		t.Errorf("got %q, want %q", out, "A\nB\nC\n")
+	}
+}
+
+func TestColonInIfThenFalse(t *testing.T) {
+	// When condition is false, ALL colon-separated statements in THEN are skipped
+	out := runProgram(t, "10 X = 0\n20 IF X = 1 THEN PRINT \"A\": PRINT \"B\"\n30 PRINT \"C\"\n", 100)
+	if out != "C\n" {
+		t.Errorf("got %q, want %q", out, "C\n")
+	}
+}
+
+func TestColonInIfThenElse(t *testing.T) {
+	out := runProgram(t, "10 X = 0\n20 IF X = 1 THEN PRINT \"A\": PRINT \"B\" ELSE PRINT \"C\": PRINT \"D\"\n", 100)
+	if out != "C\nD\n" {
+		t.Errorf("got %q, want %q", out, "C\nD\n")
+	}
+}
+
+func TestColonWithGoto(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"A\": GOTO 30\n20 PRINT \"B\"\n30 PRINT \"C\"\n", 100)
+	if out != "A\nC\n" {
+		t.Errorf("got %q, want %q", out, "A\nC\n")
+	}
+}
+
+func TestChrFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT CHR$(65)\n", 100)
+	if out != "A\n" {
+		t.Errorf("got %q, want %q", out, "A\n")
+	}
+}
+
+func TestLenFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT LEN(\"HELLO\")\n", 100)
+	if out != "5\n" {
+		t.Errorf("got %q, want %q", out, "5\n")
+	}
+}
+
+func TestLeftFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT LEFT$(\"HELLO\",3)\n", 100)
+	if out != "HEL\n" {
+		t.Errorf("got %q, want %q", out, "HEL\n")
+	}
+}
+
+func TestLeftFunctionOverflow(t *testing.T) {
+	out := runProgram(t, "10 PRINT LEFT$(\"HI\",10)\n", 100)
+	if out != "HI\n" {
+		t.Errorf("got %q, want %q", out, "HI\n")
+	}
+}
+
+func TestAscFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT ASC(\"A\")\n", 100)
+	if out != "65\n" {
+		t.Errorf("got %q, want %q", out, "65\n")
+	}
+}
+
+func TestStrFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT STR$(42)\n", 100)
+	if out != " 42\n" {
+		t.Errorf("got %q, want %q", out, " 42\n")
+	}
+}
+
+func TestValFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT VAL(\"3.14\")\n", 100)
+	if out != "3.14\n" {
+		t.Errorf("got %q, want %q", out, "3.14\n")
+	}
+}
+
+func TestValFunctionNonNumeric(t *testing.T) {
+	out := runProgram(t, "10 PRINT VAL(\"ABC\")\n", 100)
+	if out != "0\n" {
+		t.Errorf("got %q, want %q", out, "0\n")
+	}
+}
+
+func TestInstrFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT INSTR(\"HELLO\",\"LL\")\n", 100)
+	if out != "3\n" {
+		t.Errorf("got %q, want %q", out, "3\n")
+	}
+}
+
+func TestInstrNotFound(t *testing.T) {
+	out := runProgram(t, "10 PRINT INSTR(\"HELLO\",\"XY\")\n", 100)
+	if out != "0\n" {
+		t.Errorf("got %q, want %q", out, "0\n")
+	}
+}
+
+func TestSpaceFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"[\"; SPACE$(5); \"]\"\n", 100)
+	if out != "[     ]\n" {
+		t.Errorf("got %q, want %q", out, "[     ]\n")
+	}
+}
+
+func TestStringFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT STRING$(5, \"*\")\n", 100)
+	if out != "*****\n" {
+		t.Errorf("got %q, want %q", out, "*****\n")
+	}
+}
+
+func TestStringFunctionAscii(t *testing.T) {
+	out := runProgram(t, "10 PRINT STRING$(3, 65)\n", 100)
+	if out != "AAA\n" {
+		t.Errorf("got %q, want %q", out, "AAA\n")
+	}
+}
+
+func TestMidFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT MID$(\"HELLO\",2,3)\n", 100)
+	if out != "ELL\n" {
+		t.Errorf("got %q, want %q", out, "ELL\n")
+	}
+}
+
+func TestRightFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT RIGHT$(\"HELLO\",3)\n", 100)
+	if out != "LLO\n" {
+		t.Errorf("got %q, want %q", out, "LLO\n")
+	}
+}
+
+func TestStopStatement(t *testing.T) {
+	program, errors := parser.Parse("10 PRINT \"before\"\n20 STOP\n30 PRINT \"after\"\n")
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	var buf bytes.Buffer
+	interp := New(program)
+	interp.SetOutput(&buf)
+	err := interp.RunWithLimit(100)
+	if err == nil {
+		t.Fatal("expected error from STOP")
+	}
+	if !strings.Contains(err.Error(), "Break in line 20") {
+		t.Errorf("expected 'Break in line 20', got %q", err.Error())
+	}
+	if buf.String() != "before\n" {
+		t.Errorf("output: got %q, want %q", buf.String(), "before\n")
+	}
+}
+
+func TestSwapStatement(t *testing.T) {
+	out := runProgram(t, "10 A = 1\n20 B = 2\n30 SWAP A, B\n40 PRINT A; B\n", 100)
+	if out != "21\n" {
+		t.Errorf("got %q, want %q", out, "21\n")
+	}
+}
+
+func TestTabFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"A\"; TAB(10); \"B\"\n", 100)
+	if out != "A        B\n" {
+		t.Errorf("got %q, want %q", out, "A        B\n")
+	}
+}
+
+func TestSpcFunction(t *testing.T) {
+	out := runProgram(t, "10 PRINT \"A\"; SPC(5); \"B\"\n", 100)
+	if out != "A     B\n" {
+		t.Errorf("got %q, want %q", out, "A     B\n")
+	}
+}
+
+func TestXorOperator(t *testing.T) {
+	out := runProgram(t, "10 PRINT 5 XOR 3\n", 100)
+	if out != "6\n" {
+		t.Errorf("got %q, want %q", out, "6\n")
+	}
+}
+
+func TestXorBoolean(t *testing.T) {
+	// TRUE=-1, FALSE=0; -1 XOR -1 = 0 (FALSE)
+	out := runProgram(t, "10 PRINT (1=1) XOR (2=2)\n", 100)
+	if out != "0\n" {
+		t.Errorf("got %q, want %q", out, "0\n")
+	}
+}
+
+func TestEqvOperator(t *testing.T) {
+	// EQV = NOT XOR; 5 XOR 3 = 6, NOT 6 = -7
+	out := runProgram(t, "10 PRINT 5 EQV 3\n", 100)
+	if out != "-7\n" {
+		t.Errorf("got %q, want %q", out, "-7\n")
+	}
+}
+
+func TestImpOperator(t *testing.T) {
+	// IMP = (NOT A) OR B; NOT 5 = -6; -6 OR 3 = -5
+	out := runProgram(t, "10 PRINT 5 IMP 3\n", 100)
+	if out != "-5\n" {
+		t.Errorf("got %q, want %q", out, "-5\n")
+	}
+}
+
+func TestOnErrorGoto(t *testing.T) {
+	src := `10 ON ERROR GOTO 100
+20 PRINT 1/0
+30 PRINT "after"
+40 END
+100 PRINT "caught error on line "; ERL
+110 RESUME NEXT
+`
+	out := runProgram(t, src, 200)
+	if out != "caught error on line 20\nafter\n" {
+		t.Errorf("got %q, want %q", out, "caught error on line 20\nafter\n")
+	}
+}
+
+func TestOnErrorGotoDisable(t *testing.T) {
+	src := `10 ON ERROR GOTO 100
+20 ON ERROR GOTO 0
+30 PRINT 1/0
+40 END
+100 PRINT "caught"
+`
+	program, errors := parser.Parse(src)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	var buf bytes.Buffer
+	interp := New(program)
+	interp.SetOutput(&buf)
+	err := interp.RunWithLimit(100)
+	if err == nil {
+		t.Fatal("expected error (handler disabled)")
+	}
+}
+
+func TestOnErrorResume(t *testing.T) {
+	// RESUME retries the failing statement. Use a counter to avoid infinite loop.
+	src := `10 ON ERROR GOTO 100
+20 X = X + 1
+30 IF X < 3 THEN PRINT 1/0
+40 PRINT "done "; X
+50 END
+100 RESUME NEXT
+`
+	out := runProgram(t, src, 500)
+	if !strings.Contains(out, "done") {
+		t.Errorf("expected 'done' in output, got %q", out)
+	}
+}
+
+func TestOnErrorResumeTarget(t *testing.T) {
+	src := `10 ON ERROR GOTO 100
+20 PRINT 1/0
+30 END
+100 PRINT "handler"
+110 RESUME 30
+`
+	out := runProgram(t, src, 200)
+	if out != "handler\n" {
+		t.Errorf("got %q, want %q", out, "handler\n")
+	}
+}
+
+func TestStopNotCaughtByErrorHandler(t *testing.T) {
+	src := `10 ON ERROR GOTO 100
+20 STOP
+30 END
+100 PRINT "caught"
+`
+	program, errors := parser.Parse(src)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	var buf bytes.Buffer
+	interp := New(program)
+	interp.SetOutput(&buf)
+	err := interp.RunWithLimit(100)
+	if err == nil {
+		t.Fatal("expected STOP error")
+	}
+	if !strings.Contains(err.Error(), "Break") {
+		t.Errorf("expected Break error, got %q", err.Error())
+	}
+	if strings.Contains(buf.String(), "caught") {
+		t.Error("STOP should not be caught by ON ERROR GOTO")
+	}
+}
+
+func TestPrintUsing(t *testing.T) {
+	out := runProgram(t, "10 PRINT USING \"###.##\"; 3.14\n", 100)
+	if strings.TrimSpace(out) != "3.14" {
+		t.Errorf("got %q, want \"  3.14\"", out)
+	}
+}
+
+func TestPrintUsingString(t *testing.T) {
+	out := runProgram(t, "10 PRINT USING \"&\"; \"HELLO\"\n", 100)
+	if out != "HELLO\n" {
+		t.Errorf("got %q, want %q", out, "HELLO\n")
+	}
+}
+
+func TestPrintUsingDollar(t *testing.T) {
+	out := runProgram(t, "10 PRINT USING \"$$###.##\"; 45.67\n", 100)
+	got := strings.TrimSpace(out)
+	if !strings.Contains(got, "$") || !strings.Contains(got, "45.67") {
+		t.Errorf("got %q, expected dollar and 45.67", out)
+	}
+}
+
+func TestPrintUsingMultiple(t *testing.T) {
+	out := runProgram(t, "10 PRINT USING \"## ##\"; 1, 2\n", 100)
+	if strings.TrimSpace(out) != "1  2" {
+		t.Errorf("got %q", out)
+	}
+}
+
+func TestCompoundGosubReturn(t *testing.T) {
+	// This was the rock.bas bug: GOSUB inside IF compound should not
+	// fall through to the next line's GOSUB after returning.
+	src := `10 GOSUB 100
+20 END
+100 X = 1
+110 IF X = 1 THEN GOSUB 200: RETURN
+120 GOSUB 300: RETURN
+200 PRINT "correct"
+210 RETURN
+300 PRINT "wrong"
+310 RETURN
+`
+	out := runProgram(t, src, 200)
+	if out != "correct\n" {
+		t.Errorf("got %q, want %q", out, "correct\n")
 	}
 }

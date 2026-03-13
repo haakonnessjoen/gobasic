@@ -255,9 +255,65 @@ type DefFnStatement struct {
 func (s *DefFnStatement) nodeType() string { return "DefFn" }
 func (s *DefFnStatement) statementNode()   {}
 
+// ClsStatement: CLS (clear screen)
+type ClsStatement struct{}
+func (s *ClsStatement) nodeType() string { return "Cls" }
+func (s *ClsStatement) statementNode()   {}
+
+// CompoundStatement: stmt : stmt : stmt (colon-separated statements on one line)
+type CompoundStatement struct {
+	Statements []Statement
+}
+func (s *CompoundStatement) nodeType() string { return "Compound" }
+func (s *CompoundStatement) statementNode()   {}
+
+// StopStatement: STOP (halt with message)
+type StopStatement struct{}
+func (s *StopStatement) nodeType() string { return "Stop" }
+func (s *StopStatement) statementNode()   {}
+
+// SwapStatement: SWAP var1, var2
+type SwapStatement struct {
+	Var1 string
+	Var2 string
+}
+func (s *SwapStatement) nodeType() string { return "Swap" }
+func (s *SwapStatement) statementNode()   {}
+
+// LineInputStatement: LINE INPUT ["prompt";] var$
+type LineInputStatement struct {
+	Prompt   string
+	Variable string
+}
+func (s *LineInputStatement) nodeType() string { return "LineInput" }
+func (s *LineInputStatement) statementNode()   {}
+
 // RandomizeStatement: RANDOMIZE [seed]
 type RandomizeStatement struct {
 	Seed Expression // nil = use fixed default seed
 }
 func (s *RandomizeStatement) nodeType() string { return "Randomize" }
 func (s *RandomizeStatement) statementNode()   {}
+
+// OnErrorGotoStatement: ON ERROR GOTO linenum (0 = disable)
+type OnErrorGotoStatement struct {
+	Target int
+}
+func (s *OnErrorGotoStatement) nodeType() string { return "OnErrorGoto" }
+func (s *OnErrorGotoStatement) statementNode()   {}
+
+// ResumeStatement: RESUME [NEXT | linenum]
+type ResumeStatement struct {
+	Next   bool // RESUME NEXT
+	Target int  // RESUME linenum (0 = retry current)
+}
+func (s *ResumeStatement) nodeType() string { return "Resume" }
+func (s *ResumeStatement) statementNode()   {}
+
+// PrintUsingStatement: PRINT USING format$; expr1; expr2; ...
+type PrintUsingStatement struct {
+	Format Expression
+	Items  []Expression
+}
+func (s *PrintUsingStatement) nodeType() string { return "PrintUsing" }
+func (s *PrintUsingStatement) statementNode()   {}
