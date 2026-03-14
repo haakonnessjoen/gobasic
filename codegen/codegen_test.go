@@ -512,6 +512,120 @@ func TestNative_MixedStringNumeric(t *testing.T) {
 	}
 }
 
+// --- String functions ---
+
+func TestNative_Mid2Arg(t *testing.T) {
+	src := "10 LET A$ = \"Hello world\"\n20 PRINT MID$(A$, 7)\n"
+	out := runNative(t, src)
+	if out != "world\n" {
+		t.Errorf("got %q, want %q", out, "world\n")
+	}
+}
+
+func TestNative_Mid3Arg(t *testing.T) {
+	src := "10 LET A$ = \"Hello world\"\n20 PRINT MID$(A$, 1, 5)\n"
+	out := runNative(t, src)
+	if out != "Hello\n" {
+		t.Errorf("got %q, want %q", out, "Hello\n")
+	}
+}
+
+func TestNative_MidPastEnd(t *testing.T) {
+	src := "10 PRINT \"[\";MID$(\"hello\", 100);\"]\"\n"
+	out := runNative(t, src)
+	if out != "[]\n" {
+		t.Errorf("got %q, want %q", out, "[]\n")
+	}
+}
+
+func TestNative_MidSingleChar(t *testing.T) {
+	src := "10 PRINT MID$(\"ABCDE\", 3, 1)\n"
+	out := runNative(t, src)
+	if out != "C\n" {
+		t.Errorf("got %q, want %q", out, "C\n")
+	}
+}
+
+func TestNative_Left(t *testing.T) {
+	src := "10 PRINT LEFT$(\"Hello world\", 5)\n"
+	out := runNative(t, src)
+	if out != "Hello\n" {
+		t.Errorf("got %q, want %q", out, "Hello\n")
+	}
+}
+
+func TestNative_LeftClamp(t *testing.T) {
+	src := "10 PRINT LEFT$(\"Hi\", 100)\n"
+	out := runNative(t, src)
+	if out != "Hi\n" {
+		t.Errorf("got %q, want %q", out, "Hi\n")
+	}
+}
+
+func TestNative_Right(t *testing.T) {
+	src := "10 PRINT RIGHT$(\"Hello world\", 5)\n"
+	out := runNative(t, src)
+	if out != "world\n" {
+		t.Errorf("got %q, want %q", out, "world\n")
+	}
+}
+
+func TestNative_RightClamp(t *testing.T) {
+	src := "10 PRINT RIGHT$(\"Hi\", 100)\n"
+	out := runNative(t, src)
+	if out != "Hi\n" {
+		t.Errorf("got %q, want %q", out, "Hi\n")
+	}
+}
+
+func TestNative_Len(t *testing.T) {
+	src := "10 PRINT LEN(\"Hello\")\n"
+	out := strings.TrimRight(runNative(t, src), "\n")
+	if out != "5" {
+		t.Errorf("got %q, want %q", out, "5")
+	}
+}
+
+func TestNative_LenEmpty(t *testing.T) {
+	src := "10 PRINT LEN(\"\")\n"
+	out := strings.TrimRight(runNative(t, src), "\n")
+	if out != "0" {
+		t.Errorf("got %q, want %q", out, "0")
+	}
+}
+
+func TestNative_Asc(t *testing.T) {
+	src := "10 PRINT ASC(\"A\")\n"
+	out := strings.TrimRight(runNative(t, src), "\n")
+	if out != "65" {
+		t.Errorf("got %q, want %q", out, "65")
+	}
+}
+
+func TestNative_Chr(t *testing.T) {
+	src := "10 PRINT CHR$(72);CHR$(105)\n"
+	out := runNative(t, src)
+	if out != "Hi\n" {
+		t.Errorf("got %q, want %q", out, "Hi\n")
+	}
+}
+
+func TestNative_MidConcat(t *testing.T) {
+	src := "10 LET A$ = \"Hello world\"\n20 PRINT LEFT$(A$, 5) + \"!\"\n"
+	out := runNative(t, src)
+	if out != "Hello!\n" {
+		t.Errorf("got %q, want %q", out, "Hello!\n")
+	}
+}
+
+func TestNative_LenOfConcat(t *testing.T) {
+	src := "10 PRINT LEN(\"AB\" + \"CDE\")\n"
+	out := strings.TrimRight(runNative(t, src), "\n")
+	if out != "5" {
+		t.Errorf("got %q, want %q", out, "5")
+	}
+}
+
 // --- FOR..NEXT ---
 
 func TestNative_ForNext(t *testing.T) {

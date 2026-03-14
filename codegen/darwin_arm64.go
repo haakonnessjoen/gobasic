@@ -177,9 +177,22 @@ func isStringExpr(expr parser.Expression) bool {
 			return isStringExpr(e.Left) || isStringExpr(e.Right)
 		}
 		return false
+	case *parser.ArrayAccessExpression:
+		return isStringVar(e.Name) // MID$, LEFT$, RIGHT$, CHR$, etc.
 	default:
 		return false
 	}
+}
+
+// stringBuiltins that return strings
+var stringBuiltins = map[string]bool{
+	"MID$": true, "LEFT$": true, "RIGHT$": true,
+	"CHR$": true, "STR$": true, "SPACE$": true, "STRING$": true,
+}
+
+// numericBuiltins that return numbers
+var numericBuiltins = map[string]bool{
+	"LEN": true, "ASC": true, "VAL": true, "INSTR": true,
 }
 
 func (g *basicARM64Gen) collectConstants(program *parser.Program) {
@@ -245,6 +258,10 @@ func (g *basicARM64Gen) collectFromExpr(expr parser.Expression) {
 		g.collectFromExpr(e.Right)
 	case *parser.UnaryExpression:
 		g.collectFromExpr(e.Operand)
+	case *parser.ArrayAccessExpression:
+		for _, idx := range e.Indices {
+			g.collectFromExpr(idx)
+		}
 	}
 }
 
@@ -517,6 +534,9 @@ func (g *basicARM64Gen) compileExpr(expr parser.Expression, lineNum int) {
 	case *parser.BinaryExpression:
 		g.compileBinaryExpr(e, lineNum)
 
+	case *parser.ArrayAccessExpression:
+		g.compileBuiltinNumeric(e, lineNum)
+
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported expression type %T\n", lineNum, expr)
 		os.Exit(1)
@@ -678,6 +698,9 @@ func (g *basicARM64Gen) compileStringExpr(expr parser.Expression, lineNum int) {
 			os.Exit(1)
 		}
 
+	case *parser.ArrayAccessExpression:
+		g.compileBuiltinString(e, lineNum)
+
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string expression type %T\n", lineNum, expr)
 		os.Exit(1)
@@ -831,6 +854,195 @@ func (g *basicARM64Gen) compileStringCompare(e *parser.BinaryExpression, lineNum
 	default:
 		// <, >, <=, >= — lexicographic comparison (not yet implemented)
 		fmt.Fprintf(os.Stderr, "codegen: line %d: string comparison %q not yet supported (only = and <>)\n", lineNum, e.Operator)
+		os.Exit(1)
+	}
+}
+
+// --- Builtin string functions (result in X9=ptr, X10=len) ---
+
+func (g *basicARM64Gen) compileBuiltinString(e *parser.ArrayAccessExpression, lineNum int) {
+	switch e.Name {
+	case "MID$":
+		g.compileMid(e.Indices, lineNum)
+	case "LEFT$":
+		g.compileLeft(e.Indices, lineNum)
+	case "RIGHT$":
+		g.compileRight(e.Indices, lineNum)
+	case "CHR$":
+		g.compileChr(e.Indices, lineNum)
+	default:
+		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string function %s\n", lineNum, e.Name)
+		os.Exit(1)
+	}
+}
+
+// compileMid: MID$(str$, pos [, len])
+// Result: substring pointer in X9, length in X10.
+// pos is 1-based. No allocation needed — just pointer arithmetic.
+func (g *basicARM64Gen) compileMid(args []parser.Expression, lineNum int) {
+	if len(args) < 2 || len(args) > 3 {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: MID$ requires 2 or 3 arguments\n", lineNum)
+		os.Exit(1)
+	}
+
+	// Evaluate string argument → (X9, X10)
+	g.compileStringExpr(args[0], lineNum)
+	// Save string ptr/len to stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+	g.emit(encStrUoff64(X10, SP, 8))
+
+	// Evaluate pos → D0, convert to int → X11
+	g.compileExpr(args[1], lineNum)
+	g.emit(encFcvtzs(X11, D0))
+	// Convert from 1-based to 0-based: X11 = max(pos - 1, 0)
+	g.emit(encSubsImm(1, X11, X11, 1))
+	// If negative (borrow), clamp to 0
+	g.emit(encMovz(1, X12, 0, 0))
+	g.emit(encCsel(1, X11, X11, X12, COND_GE)) // X11 = pos >= 0 ? pos : 0
+
+	// Restore string ptr/len
+	g.emit(encLdrUoff64(X9, SP, 0))
+	g.emit(encLdrUoff64(X10, SP, 8))
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+
+	// Clamp pos to string length: if pos > len, pos = len
+	g.emit(encCmpReg(1, X11, X10))
+	g.emit(encCsel(1, X11, X11, X10, COND_LE)) // X11 = min(pos, len)
+
+	// Remaining length: X10 = len - pos
+	g.emit(encSubReg(1, X10, X10, X11))
+
+	if len(args) == 3 {
+		// Save adjusted ptr/len and pos
+		g.emit(encSubImm(1, SP, SP, 32, 0))
+		g.emit(encStrUoff64(X9, SP, 0))
+		g.emit(encStrUoff64(X10, SP, 8))
+		g.emit(encStrUoff64(X11, SP, 16))
+
+		// Evaluate requested length → D0 → X12
+		g.compileExpr(args[2], lineNum)
+		g.emit(encFcvtzs(X12, D0))
+
+		// Restore
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encLdrUoff64(X10, SP, 8))
+		g.emit(encLdrUoff64(X11, SP, 16))
+		g.emit(encAddImm(1, SP, SP, 32, 0))
+
+		// Clamp requested length: X10 = min(requested, remaining)
+		g.emit(encCmpReg(1, X12, X10))
+		g.emit(encCsel(1, X10, X12, X10, COND_LE)) // X10 = min(X12, X10)
+	}
+
+	// Advance pointer: X9 = X9 + pos
+	g.emit(encAddReg(1, X9, X9, X11))
+	// X10 already holds the result length
+}
+
+// compileLeft: LEFT$(str$, n) — first n characters
+func (g *basicARM64Gen) compileLeft(args []parser.Expression, lineNum int) {
+	if len(args) != 2 {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: LEFT$ requires 2 arguments\n", lineNum)
+		os.Exit(1)
+	}
+
+	// Evaluate string → (X9, X10)
+	g.compileStringExpr(args[0], lineNum)
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+	g.emit(encStrUoff64(X10, SP, 8))
+
+	// Evaluate n → X11
+	g.compileExpr(args[1], lineNum)
+	g.emit(encFcvtzs(X11, D0))
+
+	g.emit(encLdrUoff64(X9, SP, 0))
+	g.emit(encLdrUoff64(X10, SP, 8))
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+
+	// X10 = min(n, len)
+	g.emit(encCmpReg(1, X11, X10))
+	g.emit(encCsel(1, X10, X11, X10, COND_LE))
+	// X9 stays unchanged (pointer to start)
+}
+
+// compileRight: RIGHT$(str$, n) — last n characters
+func (g *basicARM64Gen) compileRight(args []parser.Expression, lineNum int) {
+	if len(args) != 2 {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: RIGHT$ requires 2 arguments\n", lineNum)
+		os.Exit(1)
+	}
+
+	g.compileStringExpr(args[0], lineNum)
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+	g.emit(encStrUoff64(X10, SP, 8))
+
+	g.compileExpr(args[1], lineNum)
+	g.emit(encFcvtzs(X11, D0))
+
+	g.emit(encLdrUoff64(X9, SP, 0))
+	g.emit(encLdrUoff64(X10, SP, 8))
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+
+	// Clamp n: X11 = min(n, len)
+	g.emit(encCmpReg(1, X11, X10))
+	g.emit(encCsel(1, X11, X11, X10, COND_LE))
+
+	// Advance pointer: X9 = X9 + (len - n)
+	g.emit(encSubReg(1, X12, X10, X11))
+	g.emit(encAddReg(1, X9, X9, X12))
+	// Result length: X10 = n
+	g.emit(encMovReg(1, X10, X11))
+}
+
+// compileChr: CHR$(n) — single character from ASCII code
+// Stores the byte on the stack and returns pointer to it.
+func (g *basicARM64Gen) compileChr(args []parser.Expression, lineNum int) {
+	if len(args) != 1 {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: CHR$ requires 1 argument\n", lineNum)
+		os.Exit(1)
+	}
+	g.compileExpr(args[0], lineNum)
+	g.emit(encFcvtzs(X11, D0))
+	// Allocate 1 byte from string area, store the character
+	g.emit(encStrb(X11, X21, 0))
+	g.emit(encMovReg(1, X9, X21))
+	g.emit(encAddImm(1, X21, X21, 1, 0))
+	emitMovImm(&g.code, 1, X10, 1) // length = 1
+}
+
+// --- Builtin numeric functions (result in D0) ---
+
+func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, lineNum int) {
+	switch e.Name {
+	case "LEN":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: LEN requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileStringExpr(e.Indices[0], lineNum) // X9=ptr, X10=len
+		g.emit(encScvtf(D0, X10))                  // D0 = (double)len
+	case "ASC":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: ASC requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileStringExpr(e.Indices[0], lineNum)
+		// Load first byte: LDRB W11, [X9, #0]
+		g.emit(encLdrb(X11, X9, 0))
+		g.emit(encScvtf(D0, X11))
+	case "VAL":
+		// VAL requires runtime number parsing — not yet implemented
+		fmt.Fprintf(os.Stderr, "codegen: line %d: VAL not yet supported in codegen\n", lineNum)
+		os.Exit(1)
+	case "INSTR":
+		// INSTR requires runtime string search — not yet implemented
+		fmt.Fprintf(os.Stderr, "codegen: line %d: INSTR not yet supported in codegen\n", lineNum)
+		os.Exit(1)
+	default:
+		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported numeric function %s\n", lineNum, e.Name)
 		os.Exit(1)
 	}
 }

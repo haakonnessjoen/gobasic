@@ -284,6 +284,12 @@ func encFcsel(dd, dn, dm, cond int) uint32 {
 		uint32(dn&0x1F)<<5 | uint32(dd&0x1F)
 }
 
+// CSEL Xd, Xn, Xm, cond (integer conditional select)
+func encCsel(sf, xd, xn, xm, cond int) uint32 {
+	return uint32(sf)<<31 | 0b0011010100<<21 | uint32(xm&0x1F)<<16 |
+		uint32(cond&0xF)<<12 | uint32(xn&0x1F)<<5 | uint32(xd&0x1F)
+}
+
 // --- 64-bit integer load/store (unsigned offset) ---
 
 // LDR Xt, [Xn, #uoff] (64-bit load, uoff must be 8-byte aligned)
