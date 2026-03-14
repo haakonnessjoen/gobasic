@@ -134,10 +134,6 @@ examples/        Example BASIC programs
 docs/            Reference documentation
 ```
 
-## Examples
-
-The `examples/` directory includes classic BASIC programs: Star Trek, Chess, Crazy 8s, Galaxy, Chase, Birthday, Mandelbrot, and demo programs for features like CHAIN, %INCLUDE, and DATA/READ.
-
 ## Testing
 
 ```
