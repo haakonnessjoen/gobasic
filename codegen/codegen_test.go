@@ -911,6 +911,30 @@ func TestNative_InputZero(t *testing.T) {
 	}
 }
 
+func TestNative_InputContinuation(t *testing.T) {
+	src := "10 INPUT A, B\n20 PRINT A + B\n"
+	out := runNativeWithInput(t, src, "10\n32\n")
+	if out != "? ?? 42\n" {
+		t.Errorf("got %q, want %q", out, "? ?? 42\n")
+	}
+}
+
+func TestNative_InputContinuationThreeVars(t *testing.T) {
+	src := "10 INPUT A, B, C\n20 PRINT A + B + C\n"
+	out := runNativeWithInput(t, src, "10\n20\n30\n")
+	if out != "? ?? ?? 60\n" {
+		t.Errorf("got %q, want %q", out, "? ?? ?? 60\n")
+	}
+}
+
+func TestNative_InputPartialContinuation(t *testing.T) {
+	src := "10 INPUT A, B, C\n20 PRINT A + B + C\n"
+	out := runNativeWithInput(t, src, "10,20\n30\n")
+	if out != "? ?? 60\n" {
+		t.Errorf("got %q, want %q", out, "? ?? 60\n")
+	}
+}
+
 func TestNative_InputRedoOnInvalid(t *testing.T) {
 	src := "10 INPUT X\n20 PRINT X * 2\n"
 	out := runNativeWithInput(t, src, "hello\n21\n")

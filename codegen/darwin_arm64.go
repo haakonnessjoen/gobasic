@@ -224,6 +224,7 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.addString("?Out of string space\n")
 	g.addString("? ")
 	g.addString("?Redo from start\n")
+	g.addString("?? ")
 	for _, line := range program.Lines {
 		g.collectFromStatement(line.Statement)
 	}
@@ -965,57 +966,72 @@ func (g *basicARM64Gen) compileInput(s *parser.InputStatement, lineNum int) {
 	// redoTarget is where we jump on "?Redo from start" for any numeric parse failure
 	var redoPatches []int
 
-	if len(s.Variables) == 1 {
-		g.compileInputAssignVar(s.Variables[0], &redoPatches)
-	} else {
-		// Multiple variables: save line ptr/len
-		g.emit(encSubImm(1, SP, SP, 16, 0))
+	// Save line buffer ptr/len on stack: [SP+16]=ptr, [SP+24]=len
+	// (SP+0 already holds saved X21)
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))  // current ptr
+	g.emit(encStrUoff64(X10, SP, 8)) // current len
+
+	for i, varName := range s.Variables {
+		// Load current buffer position
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encLdrUoff64(X10, SP, 8))
+
+		// If buffer is empty and more input needed, prompt "?? " and read another line
+		needMoreBranch := g.pos()
+		g.emit(0) // CBNZ X10, .have_data (buffer not empty)
+		g.emitWriteString("?? ")
+		g.readlineCalls = append(g.readlineCalls, g.pos())
+		g.emit(0) // BL readline → (X9, X10)
 		g.emit(encStrUoff64(X9, SP, 0))
 		g.emit(encStrUoff64(X10, SP, 8))
+		// .have_data:
+		haveDataAddr := g.pos()
+		g.code[needMoreBranch] = encCbnz(1, X10, haveDataAddr-needMoreBranch)
 
-		for i, varName := range s.Variables {
-			g.emit(encLdrUoff64(X9, SP, 0))
-			g.emit(encLdrUoff64(X10, SP, 8))
+		if i < len(s.Variables)-1 {
+			// Not the last variable: extract token up to next comma
+			g.emit(encMovz(1, X11, 0, 0)) // scan index
+			scanLoop := g.pos()
+			g.emit(encCmpReg(1, X11, X10))
+			scanDone := g.pos()
+			g.emit(0) // B.GE (no comma, use rest)
+			g.emit(encLdrbReg(X12, X9, X11))
+			g.emit(encCmpImm(0, X12, ','))
+			commaFound := g.pos()
+			g.emit(0) // B.EQ
+			g.emit(encAddImm(1, X11, X11, 1, 0))
+			g.emit(encB(scanLoop - g.pos()))
 
-			if i < len(s.Variables)-1 {
-				// Find next comma
-				g.emit(encMovz(1, X11, 0, 0))
-				scanLoop := g.pos()
-				g.emit(encCmpReg(1, X11, X10))
-				scanDone := g.pos()
-				g.emit(0) // B.GE
-				g.emit(encLdrbReg(X12, X9, X11))
-				g.emit(encCmpImm(0, X12, ','))
-				commaFound := g.pos()
-				g.emit(0) // B.EQ
-				g.emit(encAddImm(1, X11, X11, 1, 0))
-				g.emit(encB(scanLoop - g.pos()))
+			// .commaFound: token = [X9, X11), advance past comma
+			commaAddr := g.pos()
+			g.code[commaFound] = encBcond(COND_EQ, commaAddr-commaFound)
+			g.emit(encMovReg(1, X10, X11)) // token len = X11
+			g.emit(encAddImm(1, X13, X11, 1, 0))   // X13 = past comma
+			g.emit(encAddReg(1, X14, X9, X13))      // new ptr
+			g.emit(encLdrUoff64(X15, SP, 8))         // old remaining len
+			g.emit(encSubReg(1, X15, X15, X13))      // new remaining len
+			g.emit(encStrUoff64(X14, SP, 0))
+			g.emit(encStrUoff64(X15, SP, 8))
+			assignJump := g.pos()
+			g.emit(0) // B .assign
 
-				commaAddr := g.pos()
-				g.code[commaFound] = encBcond(COND_EQ, commaAddr-commaFound)
-				g.emit(encMovReg(1, X10, X11))
-				g.emit(encAddImm(1, X13, X11, 1, 0))
-				g.emit(encAddReg(1, X14, X9, X13))
-				g.emit(encLdrUoff64(X15, SP, 8))
-				g.emit(encSubReg(1, X15, X15, X13))
-				g.emit(encStrUoff64(X14, SP, 0))
-				g.emit(encStrUoff64(X15, SP, 8))
-				assignJump := g.pos()
-				g.emit(0)
+			// .scanDone: no comma found, use entire rest as token, buffer becomes empty
+			scanDoneAddr := g.pos()
+			g.code[scanDone] = encBcond(COND_GE, scanDoneAddr-scanDone)
+			// X10 already = full remaining length (token)
+			// Mark buffer as empty
+			g.emit(encAddReg(1, X14, X9, X10))
+			g.emit(encStrUoff64(X14, SP, 0))
+			g.emit(encMovz(1, X15, 0, 0))
+			g.emit(encStrUoff64(X15, SP, 8))
 
-				scanDoneAddr := g.pos()
-				g.code[scanDone] = encBcond(COND_GE, scanDoneAddr-scanDone)
-				g.emit(encAddReg(1, X14, X9, X10))
-				g.emit(encStrUoff64(X14, SP, 0))
-				g.emit(encMovz(1, X15, 0, 0))
-				g.emit(encStrUoff64(X15, SP, 8))
-
-				g.code[assignJump] = encB(g.pos() - assignJump)
-			}
-			g.compileInputAssignVar(varName, &redoPatches)
+			g.code[assignJump] = encB(g.pos() - assignJump)
 		}
-		g.emit(encAddImm(1, SP, SP, 16, 0))
+		// X9 = token ptr, X10 = token len
+		g.compileInputAssignVar(varName, &redoPatches)
 	}
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop buffer frame
 
 	// Success: jump past the redo block
 	successJump := g.pos()
