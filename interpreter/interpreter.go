@@ -433,6 +433,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		}
 		fmt.Fprint(interp.output, "? ")
 
+	inputRetry:
 		// Collect all comma-separated values, re-prompting with "?? " if needed
 		var parts []string
 		for len(parts) < len(s.Variables) {
@@ -455,7 +456,14 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 			} else {
 				val, err := strconv.ParseFloat(part, 64)
 				if err != nil {
-					return false, fmt.Errorf("line %d: INPUT: invalid number: %s", lineNum, part)
+					// If ON ERROR GOTO is active, let the error handler deal with it
+					if interp.errorHandler >= 0 {
+						return false, &basicError{code: 2, lineNum: lineNum}
+					}
+					fmt.Fprintln(interp.output, "?Redo from start")
+					fmt.Fprint(interp.output, "? ")
+					parts = nil
+					goto inputRetry
 				}
 				interp.vars[varName] = NumValue(val)
 			}
