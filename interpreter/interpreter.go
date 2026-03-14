@@ -58,13 +58,69 @@ func (e *stopError) Error() string {
 	return fmt.Sprintf("Break in line %d", e.lineNum)
 }
 
+// BASIC-80 error codes
+const (
+	errNextWithoutFor    = 1
+	errSyntax            = 2
+	errReturnWithoutGosub = 3
+	errOutOfData         = 4
+	errIllegalFuncCall   = 5
+	errOverflow          = 6
+	errOutOfMemory       = 7
+	errUndefinedLine     = 8
+	errSubscriptRange    = 9
+	errRedimArray        = 10
+	errDivisionByZero    = 11
+	errTypeMismatch      = 13
+	errUndefinedFunction = 18
+	errResumeWithoutError = 20
+	errWhileWithoutWend  = 29
+	errWendWithoutWhile  = 30
+	errFieldOverflow     = 50
+	errBadFileNumber     = 52
+	errFileNotFound      = 53
+	errBadFileMode       = 54
+	errFileAlreadyOpen   = 55
+	errInputPastEnd      = 62
+	errBadRecordNumber   = 63
+)
+
+var errorMessages = map[int]string{
+	errNextWithoutFor:    "NEXT without FOR",
+	errSyntax:            "Syntax error",
+	errReturnWithoutGosub: "RETURN without GOSUB",
+	errOutOfData:         "Out of DATA",
+	errIllegalFuncCall:   "Illegal function call",
+	errOverflow:          "Overflow",
+	errOutOfMemory:       "Out of memory",
+	errUndefinedLine:     "Undefined line number",
+	errSubscriptRange:    "Subscript out of range",
+	errRedimArray:        "Redimensioned array",
+	errDivisionByZero:    "Division by zero",
+	errTypeMismatch:      "Type mismatch",
+	errUndefinedFunction: "Undefined user function",
+	errResumeWithoutError: "RESUME without error",
+	errWhileWithoutWend:  "WHILE without WEND",
+	errWendWithoutWhile:  "WEND without WHILE",
+	errFieldOverflow:     "FIELD overflow",
+	errBadFileNumber:     "Bad file number",
+	errFileNotFound:      "File not found",
+	errBadFileMode:       "Bad file mode",
+	errFileAlreadyOpen:   "File already open",
+	errInputPastEnd:      "Input past end",
+	errBadRecordNumber:   "Bad record number",
+}
+
 type basicError struct {
 	code    int
 	lineNum int
 }
 
 func (e *basicError) Error() string {
-	return fmt.Sprintf("error %d in line %d", e.code, e.lineNum)
+	if msg, ok := errorMessages[e.code]; ok {
+		return fmt.Sprintf("%s in %d", msg, e.lineNum)
+	}
+	return fmt.Sprintf("Unprintable error in %d", e.lineNum)
 }
 
 type openFile struct {
@@ -115,8 +171,9 @@ type Interpreter struct {
 	col       int
 	dataList  []Value
 	dataPtr   int
-	errorHandler int // step index of ON ERROR GOTO target (-1 = none)
-	errorPC      int // pc where error occurred (for RESUME)
+	errorHandler   int  // step index of ON ERROR GOTO target (-1 = none)
+	errorPC        int  // pc where error occurred (for RESUME)
+	inErrorHandler bool // true while executing error handler (until RESUME)
 	commonVars   map[string]bool // variables declared COMMON (survive CHAIN)
 	files        map[int]*openFile // file handles for OPEN/CLOSE/WRITE#
 	optionBase   int  // 0 or 1 (set by OPTION BASE)
@@ -271,7 +328,7 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 
 		jumped, err := interp.execStatement(step.stmt, step.lineNum)
 		if err != nil {
-			if _, ok := err.(*stopError); !ok && interp.errorHandler >= 0 {
+			if _, ok := err.(*stopError); !ok && interp.errorHandler >= 0 && !interp.inErrorHandler {
 				interp.vars["ERL"] = NumValue(float64(step.lineNum))
 				if be, ok := err.(*basicError); ok {
 					interp.vars["ERR"] = NumValue(float64(be.code))
@@ -280,6 +337,7 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 				}
 				interp.errorPC = interp.pc
 				interp.pc = interp.errorHandler
+				interp.inErrorHandler = true
 				continue
 			}
 			return err
@@ -350,7 +408,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 	case *parser.GotoStatement:
 		idx := interp.findLineIndex(s.Target)
 		if idx < 0 {
-			return false, fmt.Errorf("line %d: GOTO target %d not found", lineNum, s.Target)
+			return false, &basicError{code: errUndefinedLine, lineNum: lineNum}
 		}
 		interp.pc = idx
 		return true, nil
@@ -393,7 +451,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 
 	case *parser.NextStatement:
 		if len(interp.forStack) == 0 {
-			return false, fmt.Errorf("line %d: NEXT without FOR", lineNum)
+			return false, &basicError{code: errNextWithoutFor, lineNum: lineNum}
 		}
 		idx := len(interp.forStack) - 1
 		if s.Variable != "" {
@@ -406,7 +464,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 				}
 			}
 			if !found {
-				return false, fmt.Errorf("line %d: NEXT %s without matching FOR", lineNum, s.Variable)
+				return false, &basicError{code: errNextWithoutFor, lineNum: lineNum}
 			}
 		}
 		frame := &interp.forStack[idx]
@@ -433,6 +491,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		}
 		fmt.Fprint(interp.output, "? ")
 
+	inputRetry:
 		// Collect all comma-separated values, re-prompting with "?? " if needed
 		var parts []string
 		for len(parts) < len(s.Variables) {
@@ -455,7 +514,14 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 			} else {
 				val, err := strconv.ParseFloat(part, 64)
 				if err != nil {
-					return false, fmt.Errorf("line %d: INPUT: invalid number: %s", lineNum, part)
+					// If ON ERROR GOTO is active, let the error handler deal with it
+					if interp.errorHandler >= 0 {
+						return false, &basicError{code: 2, lineNum: lineNum}
+					}
+					fmt.Fprintln(interp.output, "?Redo from start")
+					fmt.Fprint(interp.output, "? ")
+					parts = nil
+					goto inputRetry
 				}
 				interp.vars[varName] = NumValue(val)
 			}
@@ -465,7 +531,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 	case *parser.GosubStatement:
 		idx := interp.findLineIndex(s.Target)
 		if idx < 0 {
-			return false, fmt.Errorf("line %d: GOSUB target %d not found", lineNum, s.Target)
+			return false, &basicError{code: errUndefinedLine, lineNum: lineNum}
 		}
 		interp.callStack = append(interp.callStack, interp.pc+1)
 		interp.pc = idx
@@ -473,7 +539,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 
 	case *parser.ReturnStatement:
 		if len(interp.callStack) == 0 {
-			return false, fmt.Errorf("line %d: RETURN without GOSUB", lineNum)
+			return false, &basicError{code: errReturnWithoutGosub, lineNum: lineNum}
 		}
 		returnPC := interp.callStack[len(interp.callStack)-1]
 		interp.callStack = interp.callStack[:len(interp.callStack)-1]
@@ -490,7 +556,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 	case *parser.ReadStatement:
 		for _, target := range s.Targets {
 			if interp.dataPtr >= len(interp.dataList) {
-				return false, fmt.Errorf("line %d: READ: out of data", lineNum)
+				return false, &basicError{code: errOutOfData, lineNum: lineNum}
 			}
 			val := interp.dataList[interp.dataPtr]
 			interp.dataPtr++
@@ -563,7 +629,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 			target := s.Targets[idx-1]
 			lineIdx := interp.findLineIndex(target)
 			if lineIdx < 0 {
-				return false, fmt.Errorf("line %d: ON...GOTO target %d not found", lineNum, target)
+				return false, &basicError{code: errUndefinedLine, lineNum: lineNum}
 			}
 			interp.pc = lineIdx
 			return true, nil
@@ -580,7 +646,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 			target := s.Targets[idx-1]
 			lineIdx := interp.findLineIndex(target)
 			if lineIdx < 0 {
-				return false, fmt.Errorf("line %d: ON...GOSUB target %d not found", lineNum, target)
+				return false, &basicError{code: errUndefinedLine, lineNum: lineNum}
 			}
 			interp.callStack = append(interp.callStack, interp.pc+1)
 			interp.pc = lineIdx
@@ -630,18 +696,18 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 				}
 			}
 		}
-		return false, fmt.Errorf("line %d: WHILE without WEND", lineNum)
+		return false, &basicError{code: errWhileWithoutWend, lineNum: lineNum}
 
 	case *parser.DefFnStatement:
 		if !strings.HasPrefix(s.Name, "FN") {
-			return false, fmt.Errorf("line %d: DEF function name must start with FN", lineNum)
+			return false, &basicError{code: errSyntax, lineNum: lineNum}
 		}
 		interp.fns[s.Name] = s
 		return false, nil
 
 	case *parser.WendStatement:
 		if len(interp.whileStack) == 0 {
-			return false, fmt.Errorf("line %d: WEND without WHILE", lineNum)
+			return false, &basicError{code: errWendWithoutWhile, lineNum: lineNum}
 		}
 		frame := interp.whileStack[len(interp.whileStack)-1]
 		interp.whileStack = interp.whileStack[:len(interp.whileStack)-1]
@@ -692,7 +758,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		}
 		start := int(startVal.NumVal) - 1 // BASIC is 1-based
 		if start < 0 {
-			return false, fmt.Errorf("line %d: illegal function call", lineNum)
+			return false, &basicError{code: errIllegalFuncCall, lineNum: lineNum}
 		}
 		orig := interp.vars[s.Variable].StrVal
 		repl := newVal.StrVal
@@ -739,13 +805,17 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		} else {
 			idx := interp.findLineIndex(s.Target)
 			if idx < 0 {
-				return false, fmt.Errorf("line %d: ON ERROR GOTO target %d not found", lineNum, s.Target)
+				return false, &basicError{code: errUndefinedLine, lineNum: lineNum}
 			}
 			interp.errorHandler = idx
 		}
 		return false, nil
 
 	case *parser.ResumeStatement:
+		if !interp.inErrorHandler {
+			return false, &basicError{code: errResumeWithoutError, lineNum: lineNum}
+		}
+		interp.inErrorHandler = false
 		if s.Next {
 			interp.pc = interp.errorPC + 1
 			return true, nil
@@ -753,7 +823,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		if s.Target > 0 {
 			idx := interp.findLineIndex(s.Target)
 			if idx < 0 {
-				return false, fmt.Errorf("line %d: RESUME target %d not found", lineNum, s.Target)
+				return false, &basicError{code: errUndefinedLine, lineNum: lineNum}
 			}
 			interp.pc = idx
 			return true, nil
@@ -807,7 +877,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		fnum := int(fnVal.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+			return false, &basicError{code: errBadFileNumber, lineNum: lineNum}
 		}
 		return interp.execWrite(&parser.WriteStatement{Items: s.Items}, lineNum, f.file)
 
@@ -822,7 +892,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		}
 		fnum := int(numVal.NumVal)
 		if _, exists := interp.files[fnum]; exists {
-			return false, fmt.Errorf("line %d: file #%d already open", lineNum, fnum)
+			return false, &basicError{code: errFileAlreadyOpen, lineNum: lineNum}
 		}
 		// Resolve mode — for old-style OPEN, mode comes from ModeExpr
 		mode := s.Mode
@@ -841,7 +911,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 			case "R":
 				mode = "RANDOM"
 			default:
-				return false, fmt.Errorf("line %d: invalid file mode: %s", lineNum, mv.StrVal)
+				return false, &basicError{code: errBadFileMode, lineNum: lineNum}
 			}
 		}
 		var flag int
@@ -908,7 +978,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		fnum := int(fnVal.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+			return false, &basicError{code: errBadFileNumber, lineNum: lineNum}
 		}
 		if len(s.Items) == 0 {
 			fmt.Fprintln(f.file)
@@ -943,10 +1013,10 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		fnum := int(fnVal.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+			return false, &basicError{code: errBadFileNumber, lineNum: lineNum}
 		}
 		if f.scanner == nil {
-			return false, fmt.Errorf("line %d: file #%d not open for input", lineNum, fnum)
+			return false, &basicError{code: errBadFileMode, lineNum: lineNum}
 		}
 		// Read comma-separated values from file, across lines if needed
 		var parts []string
@@ -956,7 +1026,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 				text = f.pendingLine
 				f.hasPending = false
 			} else if !f.scanner.Scan() {
-				return false, fmt.Errorf("line %d: INPUT #%d: end of file", lineNum, fnum)
+				return false, &basicError{code: errInputPastEnd, lineNum: lineNum}
 			} else {
 				text = f.scanner.Text()
 			}
@@ -975,7 +1045,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 			} else {
 				val, err := strconv.ParseFloat(part, 64)
 				if err != nil {
-					return false, fmt.Errorf("line %d: INPUT #%d: invalid number: %s", lineNum, fnum, part)
+					return false, &basicError{code: errTypeMismatch, lineNum: lineNum}
 				}
 				interp.vars[varName] = NumValue(val)
 			}
@@ -990,17 +1060,17 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		fnum := int(fnVal.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+			return false, &basicError{code: errBadFileNumber, lineNum: lineNum}
 		}
 		if f.scanner == nil {
-			return false, fmt.Errorf("line %d: file #%d not open for input", lineNum, fnum)
+			return false, &basicError{code: errBadFileMode, lineNum: lineNum}
 		}
 		var text string
 		if f.hasPending {
 			text = f.pendingLine
 			f.hasPending = false
 		} else if !f.scanner.Scan() {
-			return false, fmt.Errorf("line %d: LINE INPUT #%d: end of file", lineNum, fnum)
+			return false, &basicError{code: errInputPastEnd, lineNum: lineNum}
 		} else {
 			text = f.scanner.Text()
 		}
@@ -1065,10 +1135,10 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		fnum := int(fnVal.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+			return false, &basicError{code: errBadFileNumber, lineNum: lineNum}
 		}
 		if f.mode != "RANDOM" {
-			return false, fmt.Errorf("line %d: FIELD requires random access file", lineNum)
+			return false, &basicError{code: errBadFileMode, lineNum: lineNum}
 		}
 		f.fields = nil
 		totalWidth := 0
@@ -1080,7 +1150,7 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 			w := int(wVal.NumVal)
 			totalWidth += w
 			if totalWidth > f.recLen {
-				return false, fmt.Errorf("line %d: FIELD overflow (total %d > record length %d)", lineNum, totalWidth, f.recLen)
+				return false, &basicError{code: errFieldOverflow, lineNum: lineNum}
 			}
 			f.fields = append(f.fields, fieldAlloc{width: w, variable: fi.Variable})
 		}
@@ -1131,10 +1201,10 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		fnum := int(fnVal.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+			return false, &basicError{code: errBadFileNumber, lineNum: lineNum}
 		}
 		if f.mode != "RANDOM" {
-			return false, fmt.Errorf("line %d: PUT requires random access file", lineNum)
+			return false, &basicError{code: errBadFileMode, lineNum: lineNum}
 		}
 		recNum := f.recNum
 		if s.Record != nil {
@@ -1175,10 +1245,10 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		fnum := int(fnVal.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+			return false, &basicError{code: errBadFileNumber, lineNum: lineNum}
 		}
 		if f.mode != "RANDOM" {
-			return false, fmt.Errorf("line %d: GET requires random access file", lineNum)
+			return false, &basicError{code: errBadFileMode, lineNum: lineNum}
 		}
 		recNum := f.recNum
 		if s.Record != nil {
@@ -1336,7 +1406,12 @@ func (interp *Interpreter) evalBinary(e *parser.BinaryExpression) (Value, error)
 		return NumValue(l * r), nil
 	case "/":
 		if r == 0 {
-			return Value{}, fmt.Errorf("division by zero")
+			// BASIC-80: "machine infinity with the sign of the numerator is
+			// supplied as the result, and execution continues"
+			if l >= 0 {
+				return NumValue(math.Inf(1)), nil
+			}
+			return NumValue(math.Inf(-1)), nil
 		}
 		return NumValue(l / r), nil
 	case "^":
@@ -1344,13 +1419,16 @@ func (interp *Interpreter) evalBinary(e *parser.BinaryExpression) (Value, error)
 	case "\\":
 		ri := int64(math.Round(r))
 		if ri == 0 {
-			return Value{}, fmt.Errorf("division by zero")
+			if l >= 0 {
+				return NumValue(math.Inf(1)), nil
+			}
+			return NumValue(math.Inf(-1)), nil
 		}
 		return NumValue(float64(int64(math.Round(l)) / ri)), nil
 	case "MOD":
 		ri := int64(math.Round(r))
 		if ri == 0 {
-			return Value{}, fmt.Errorf("division by zero")
+			return NumValue(0), nil
 		}
 		return NumValue(float64(int64(math.Round(l)) % ri)), nil
 	case "=":
@@ -1458,7 +1536,7 @@ func flatIndex(arr *BasicArray, indices []int) (int, error) {
 	multiplier := 1
 	for i := len(indices) - 1; i >= 0; i-- {
 		if indices[i] < arr.Base || indices[i] > arr.Dims[i] {
-			return 0, fmt.Errorf("subscript out of range: %d (max %d)", indices[i], arr.Dims[i])
+			return 0, fmt.Errorf("Subscript out of range")
 		}
 		idx += (indices[i] - arr.Base) * multiplier
 		multiplier *= (arr.Dims[i] + 1 - arr.Base)
@@ -1713,7 +1791,7 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 		fnum := int(val.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return Value{}, fmt.Errorf("EOF: file #%d not open", fnum), true
+			return Value{}, fmt.Errorf("Bad file number"), true
 		}
 		if f.scanner == nil {
 			return NumValue(0), nil, true
@@ -1738,7 +1816,7 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 		fnum := int(val.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return Value{}, fmt.Errorf("LOC: file #%d not open", fnum), true
+			return Value{}, fmt.Errorf("Bad file number"), true
 		}
 		if f.mode == "RANDOM" {
 			return NumValue(float64(f.recNum - 1)), nil, true
@@ -1749,7 +1827,7 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 		fnum := int(val.NumVal)
 		f, ok := interp.files[fnum]
 		if !ok {
-			return Value{}, fmt.Errorf("LOF: file #%d not open", fnum), true
+			return Value{}, fmt.Errorf("Bad file number"), true
 		}
 		info, err := f.file.Stat()
 		if err != nil {

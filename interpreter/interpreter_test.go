@@ -573,8 +573,16 @@ func TestGotoUndefinedLine(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for GOTO to undefined line")
 	}
-	if !strings.Contains(err.Error(), "99") {
-		t.Errorf("error should mention target line 99: %v", err)
+	if !strings.Contains(err.Error(), "Undefined line") {
+		t.Errorf("error should mention undefined line: %v", err)
+	}
+}
+
+func TestDivisionByZeroContinues(t *testing.T) {
+	// BASIC-80: division by zero supplies infinity and execution continues
+	out := runProgram(t, "10 PRINT 1/0\n20 PRINT \"ok\"\n", 100)
+	if !strings.Contains(out, "ok") {
+		t.Errorf("execution should continue after division by zero, got %q", out)
 	}
 }
 
@@ -859,7 +867,7 @@ func TestImpOperator(t *testing.T) {
 
 func TestOnErrorGoto(t *testing.T) {
 	src := `10 ON ERROR GOTO 100
-20 PRINT 1/0
+20 ERROR 42
 30 PRINT "after"
 40 END
 100 PRINT "caught error on line "; ERL
@@ -874,7 +882,7 @@ func TestOnErrorGoto(t *testing.T) {
 func TestOnErrorGotoDisable(t *testing.T) {
 	src := `10 ON ERROR GOTO 100
 20 ON ERROR GOTO 0
-30 PRINT 1/0
+30 ERROR 42
 40 END
 100 PRINT "caught"
 `
@@ -895,7 +903,7 @@ func TestOnErrorResume(t *testing.T) {
 	// RESUME retries the failing statement. Use a counter to avoid infinite loop.
 	src := `10 ON ERROR GOTO 100
 20 X = X + 1
-30 IF X < 3 THEN PRINT 1/0
+30 IF X < 3 THEN ERROR 42
 40 PRINT "done "; X
 50 END
 100 RESUME NEXT
@@ -908,7 +916,7 @@ func TestOnErrorResume(t *testing.T) {
 
 func TestOnErrorResumeTarget(t *testing.T) {
 	src := `10 ON ERROR GOTO 100
-20 PRINT 1/0
+20 ERROR 42
 30 END
 100 PRINT "handler"
 110 RESUME 30
