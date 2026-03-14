@@ -17,7 +17,7 @@ Runtime support is inline: subroutines for printnum, readline, and atof are emit
 - **DEF FN**: Single-expression only (MBASIC-compatible).
 - **File I/O**: Sequential only (OPEN INPUT/OUTPUT/APPEND, PRINT#, INPUT#, LINE INPUT#, CLOSE, EOF).
 - **Error handling**: Full — ON ERROR GOTO, RESUME, RESUME NEXT, RESUME \<line\>, ERROR statement, ERR/ERL variables.
-- **RND**: MBASIC-compatible argument semantics (positive=next, zero=repeat, negative=reseed), plus RANDOMIZE statement.
+- **RND**: MBASIC-compatible argument semantics (positive=next, zero=repeat, negative=reseed), plus RANDOMIZE statement. Note: the PRNG algorithm (xorshift64) differs from MBASIC's internal LCG, so identical seeds will produce different sequences. Semantic compatibility only, not sequence compatibility.
 
 ## Architecture
 
@@ -145,11 +145,11 @@ Single ARM64 instruction each. Added as cases in `compileBuiltinNumeric`:
 Each is a BL-callable subroutine emitted in `runtime_arm64.go`. Argument in D0, result in D0. Uses D1-D5 as scratch, saves/restores callee-saved state via STP/LDP on entry/exit.
 
 **SIN(x) / COS(x)**:
-- Range-reduce x to [-pi, pi] by subtracting multiples of 2*pi.
-- COS(x) = SIN(x + pi/2).
-- 7-term Taylor series: `x - x^3/3! + x^5/5! - x^7/7! + x^9/9! - x^11/11! + x^13/13!`
-- Coefficients (1/3!, 1/5!, etc.) pre-stored in rodata as float64.
-- Precision: ~15 digits for inputs in reasonable range.
+- Range-reduce x to [-pi, pi] by subtracting `round(x / (2*pi)) * 2*pi`. This naive reduction loses precision for |x| > ~2^26 due to floating-point cancellation, matching MBASIC's own precision limits. Acceptable for practical BASIC programs.
+- COS implemented as a separate subroutine with its own range reduction (not via SIN(x+pi/2), to avoid double reduction issues). Uses the same Taylor structure but with even-power terms: `1 - x^2/2! + x^4/4! - x^6/6! + x^8/8! - x^10/10! + x^12/12!`.
+- SIN: 7-term Taylor series: `x - x^3/3! + x^5/5! - x^7/7! + x^9/9! - x^11/11! + x^13/13!`
+- Coefficients pre-stored in rodata as float64.
+- Precision: ~15 digits for |x| < 2^26 (~6.7e7). Degrades for larger inputs.
 
 **TAN(x)**: Call SIN, save result, call COS, FDIV.
 
@@ -161,7 +161,7 @@ Each is a BL-callable subroutine emitted in `runtime_arm64.go`. Argument in D0, 
 **EXP(x)**:
 - Range-reduce: x = n*ln(2) + r, where n = round(x/ln2), |r| < ln(2)/2.
 - Compute 2^n via bit manipulation (FMOV to int, add n to exponent field, FMOV back).
-- Compute exp(r) via 6-term Taylor: `1 + r + r^2/2! + r^3/3! + r^4/4! + r^5/5! + r^6/6!`
+- Compute exp(r) via 7-term Taylor: `1 + r + r^2/2! + r^3/3! + r^4/4! + r^5/5! + r^6/6!`
 - Result = 2^n * exp(r).
 
 **LOG(x)**:
@@ -231,7 +231,8 @@ encMvn(sf, rd, rm)     — MVN Xd, Xm (alias for ORN Xd, XZR, Xm)
 encLsl(sf, rd, rn, shift) — LSL via UBFM
 encLsr(sf, rd, rn, shift) — LSR via UBFM
 encAsr(sf, rd, rn, shift) — ASR via SBFM
-encSdiv(sf, rd, rn, rm)   — SDIV (signed divide, for IMP/EQV on negative values)
+encSdiv(sf, rd, rn, rm)   — SDIV (signed divide, for IMP/EQV on negative values;
+                             also fix existing `\` and `MOD` to use SDIV instead of UDIV)
 encMadd(sf, rd, rn, rm, ra) — MADD (for array index calculation)
 encAndReg(sf, rd, rn, rm) — AND Xd, Xn, Xm (for bit manipulation in EXP/LOG)
 encAndi(sf, rd, rn, immr, imms) — AND immediate (for exponent extraction)
@@ -273,11 +274,13 @@ type whileInfo struct {
 4. Fall-through if out of range (MBASIC behavior: no error, execution continues).
 
 **ON GOSUB compilation**:
-Same index computation and comparison chain, but each branch uses the GOSUB mechanic:
-1. ADR X0, return_point; push; B target.
-2. All branches share the same return point (instruction after the last branch).
+Same index computation and comparison chain, but wraps the entire dispatch in a single GOSUB frame:
+1. Before the comparison chain: ADR X0, return_point (placeholder, patched later); SUB SP, SP, #16; STR X0, [SP]. This pushes the shared return address once.
+2. Each matching branch emits: `CMP X9, #i; B.EQ target_i` using the existing gotoPatch mechanism for forward references.
+3. Fall-through (out of range): pop the return address (ADD SP, SP, #16) and continue without branching. This undoes the push since no GOSUB was taken.
+4. After all branches + fall-through: emit the shared return_point label. Patch the ADR from step 1 to point here (same pattern as existing compileGosub).
 
-Targets use the existing gotoPatch mechanism for forward references.
+RETURN from any of the targets pops the single frame pushed in step 1.
 
 ### 2.3 — READ / DATA / RESTORE
 
@@ -318,13 +321,18 @@ Array element targets (ReadTarget with Indices): compute array element address f
 
 ### 2.4 — DEF FN
 
-**Pass 1**: Record in `g.defFns`:
+**Pass 1**: Record in `g.defFns` and allocate parameter variables:
 ```go
 type defFnInfo struct {
     params []string     // parameter names
     body   parser.Expression
 }
 ```
+
+During `collectFromStatement` for DefFnStatement:
+1. Record `defFnInfo{params, body}` in `g.defFns`.
+2. Call `g.allocVar(paramName)` for each parameter — this ensures parameter names have heap offsets in `g.vars`. If the parameter name matches an existing global variable, it reuses the same offset (which is correct — the save/restore at call time handles shadowing).
+3. Call `g.collectFromExpr(body)` to collect any constants in the body expression.
 
 The DefFnStatement itself compiles to no code (it's a declaration).
 
@@ -340,13 +348,13 @@ This means DEF FN parameters shadow globals for the duration of the body express
 ### 2.5 — PRINT USING
 
 **Compilation**:
-1. Evaluate format expression → (X9, X10). Save to stack.
+1. Evaluate format expression → (X9, X10). Save to stack as current format position.
 2. For each item:
-   a. Evaluate item. If numeric → D0, set X0=0 (type tag). If string → (X11, X12), set X0=1.
-   b. Reload format ptr/len from stack (advancing past consumed characters from prior items).
+   a. Evaluate item. If numeric → D0 (leave in D0), set X0=0 (type tag). If string → (X9, X10), move to X11/X12 (`MOV X11, X9; MOV X12, X10`), set X0=1.
+   b. Load format ptr/len from stack → X9/X10. (Safe: string result already moved to X11/X12 in step a; numeric result is in D0.)
    c. BL printusing subroutine.
    d. Subroutine returns updated format position in X9/X10 (for wrap-around).
-   e. Save updated format position back to stack.
+   e. Save updated format position (X9/X10) back to stack.
 3. If no trailing semicolon, emit newline.
 
 **printusing subroutine** (in `runtime_arm64.go`):
@@ -389,18 +397,21 @@ Algorithm: scan format string to determine field spec, format number into buffer
 
 ### 3.1 — Arrays (DIM)
 
-**Descriptor layout** (in heap):
+**Descriptor layout** (in heap, fixed size known at compile time):
 
 ```
 Offset 0:              ndims (8 bytes)
 Offset 8:              dim1_size (8 bytes, upper bound + 1 - optionBase)
 Offset 16:             dim2_size (8 bytes)
 ...
-Offset 8+8*ndims:      element base pointer (8 bytes)
-Offset 16+8*ndims:     element storage start
+Offset 8+8*ndims:      [element storage follows immediately]
 ```
 
+No element base pointer is stored. Element base is computed at access time as `descriptor_addr + 8 + 8*ndims`, which is a compile-time constant since ndims is known from the DIM statement.
+
 Element size: 8 bytes (numeric) or 16 bytes (string).
+
+Element storage is allocated contiguously after the descriptor by bumping X21 past `descriptor_header_size + total_elements * elem_size`.
 
 **DIM compilation**:
 1. For each ArrayDecl in DimStatement:
@@ -445,20 +456,29 @@ When ArrayAccessExpression name is in `g.arrays`:
 
 **Line address table** (rodata): Array of `{lineNum uint32, instrOffset uint32}` pairs, 8 bytes each, one per program line. Built after pass 2 when all line addresses are known. Sorted by line number for binary search in the RESUME \<line\> case.
 
-**Error dispatch subroutine** (`emitErrorDispatch` in `runtime_arm64.go`):
+**Error dispatch calling convention**:
 
-Inputs: X0 = error code, X1 = BASIC line number, X30 = return address (resume point).
+Every error site passes three values:
+- X0 = error code (MBASIC error number)
+- X1 = BASIC line number (known at compile time per statement)
+- X2 = resume address (PC to retry on RESUME — points to start of the current statement's generated code)
+
+The resume address is passed explicitly in X2 rather than relying on X30 (link register), because inline error checks (OOM via B.GT, array bounds via B.GE) branch to shared handler stubs rather than calling with BL, so X30 would be stale. Each error site computes its resume point via ADR before branching/calling.
+
+For inline error branches (e.g., OOM, bounds check): the calling code sets X0/X1/X2 before the conditional branch to a shared stub that calls error_dispatch. This adds ~3 instructions per error site but makes all error paths uniform.
+
+**Error dispatch subroutine** (`emitErrorDispatch` in `runtime_arm64.go`):
 
 ```
 error_dispatch:
     STR X0, [X20, #errCode_offset]
     STR X1, [X20, #errLine_offset]
-    STR X30, [X20, #resumeAddr_offset]
+    STR X2, [X20, #resumeAddr_offset]
     ; Compute resumeNextAddr: scan line table for next line > X1
     ; ... (linear scan or binary search of line table)
     STR X9, [X20, #resumeNextAddr_offset]  ; found next line addr
-    LDR X2, [X20, #errorTarget_offset]
-    CBZ X2, .no_handler
+    LDR X3, [X20, #errorTarget_offset]
+    CBZ X3, .no_handler
     ; Look up target line in line table, branch to it
     ; ... (scan for matching line number)
     BR X9
@@ -587,7 +607,7 @@ Each phase adds tests in `codegen_test.go` following the existing pattern: compi
 
 ## Implementation Order Summary
 
-1. **Phase 1a**: New ARM64 encoders in `arm64enc.go`
+1. **Phase 1a**: New ARM64 encoders in `arm64enc.go` + fix `\`/`MOD` to use SDIV instead of UDIV (sign bug)
 2. **Phase 1b**: Extract existing runtime to `runtime_arm64.go`
 3. **Phase 1c**: `^` operator + XOR/EQV/IMP
 4. **Phase 1d**: Hardware math functions (SQR, INT, ABS, SGN)
