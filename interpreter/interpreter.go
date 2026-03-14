@@ -637,6 +637,41 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		}
 		return false, &basicError{code: int(val.NumVal), lineNum: lineNum}
 
+	case *parser.MidAssignStatement:
+		startVal, err := interp.evalExpression(s.Start)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		newVal, err := interp.evalExpression(s.Value)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		start := int(startVal.NumVal) - 1 // BASIC is 1-based
+		if start < 0 {
+			return false, fmt.Errorf("line %d: illegal function call", lineNum)
+		}
+		orig := interp.vars[s.Variable].StrVal
+		repl := newVal.StrVal
+		// Determine replacement length
+		maxLen := len(repl)
+		if s.Length != nil {
+			lenVal, err := interp.evalExpression(s.Length)
+			if err != nil {
+				return false, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			maxLen = int(lenVal.NumVal)
+			if maxLen > len(repl) {
+				maxLen = len(repl)
+			}
+		}
+		// Build result: keep chars before start, replace up to maxLen, keep rest
+		result := []byte(orig)
+		for i := 0; i < maxLen && start+i < len(result); i++ {
+			result[start+i] = repl[i]
+		}
+		interp.vars[s.Variable] = StrValue(string(result))
+		return false, nil
+
 	case *parser.SwapStatement:
 		v1 := interp.vars[s.Var1]
 		v2 := interp.vars[s.Var2]

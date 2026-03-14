@@ -291,6 +291,16 @@ type ErrorStatement struct {
 func (s *ErrorStatement) nodeType() string { return "Error" }
 func (s *ErrorStatement) statementNode()   {}
 
+// MidAssignStatement: MID$(var$, start, len) = expr
+type MidAssignStatement struct {
+	Variable string
+	Start    Expression
+	Length   Expression // nil if not specified
+	Value    Expression
+}
+func (s *MidAssignStatement) nodeType() string { return "MidAssign" }
+func (s *MidAssignStatement) statementNode()   {}
+
 // SwapStatement: SWAP var1, var2
 type SwapStatement struct {
 	Var1 string

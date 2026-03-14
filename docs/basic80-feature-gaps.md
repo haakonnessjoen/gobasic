@@ -80,7 +80,6 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 
 ### Medium Effort
 - `INKEY$` — non-blocking keyboard read (requires terminal raw mode)
-- `MID$` statement (left-hand side assignment: `MID$(A$,2,3) = "xyz"`)
 - `LSET` / `RSET` — left/right justify strings in fixed-length fields
 - `FIELD` / `GET` / `PUT` — random-access file I/O buffer management
 

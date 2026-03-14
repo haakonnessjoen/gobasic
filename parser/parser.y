@@ -154,6 +154,14 @@ statement:
 	{
 		$$ = &LetStatement{Variable: $1, Value: $3}
 	}
+	| IDENT '(' IDENT ',' expression ',' expression ')' '=' expression
+	{
+		$$ = &MidAssignStatement{Variable: $3, Start: $5, Length: $7, Value: $10}
+	}
+	| IDENT '(' IDENT ',' expression ')' '=' expression
+	{
+		$$ = &MidAssignStatement{Variable: $3, Start: $5, Value: $8}
+	}
 	| IF expression THEN statement_list ELSE statement_list
 	{
 		$$ = &IfStatement{Condition: $2, Consequent: $4, Alternative: $6}
