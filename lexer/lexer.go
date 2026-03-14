@@ -2,6 +2,7 @@ package lexer
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -123,6 +124,11 @@ func (l *Lexer) NextToken(tokenTypes map[string]int) (int, string) {
 	// String literal
 	if ch == '"' {
 		return l.scanString(tokenTypes["STRING"])
+	}
+
+	// Hex/octal literals: &H, &O, &
+	if ch == '&' {
+		return l.scanHexOctal(tokenTypes["NUMBER"])
 	}
 
 	// Number (including .5 style decimals)
@@ -412,6 +418,48 @@ func (l *Lexer) scanDataNumber(tokenTypes map[string]int) (int, string) {
 		return l.scanDataString(tokenTypes["STRING"])
 	}
 	return tokenTypes["NUMBER"], sb.String()
+}
+
+// scanHexOctal reads &H (hex), &O (octal), or & (octal) literals.
+func (l *Lexer) scanHexOctal(tokenType int) (int, string) {
+	l.next() // consume '&'
+	ch := l.peek()
+	if ch == 'H' || ch == 'h' {
+		// Hex: &Hff
+		l.next()
+		var sb strings.Builder
+		for isHexDigit(l.peek()) {
+			sb.WriteRune(l.next())
+		}
+		if sb.Len() == 0 {
+			return tokenType, "0"
+		}
+		val, err := strconv.ParseInt(sb.String(), 16, 64)
+		if err != nil {
+			return tokenType, "0"
+		}
+		return tokenType, strconv.FormatInt(val, 10)
+	}
+	if ch == 'O' || ch == 'o' {
+		l.next()
+	}
+	// Octal: &O77 or &77
+	var sb strings.Builder
+	for l.peek() >= '0' && l.peek() <= '7' {
+		sb.WriteRune(l.next())
+	}
+	if sb.Len() == 0 {
+		return tokenType, "0"
+	}
+	val, err := strconv.ParseInt(sb.String(), 8, 64)
+	if err != nil {
+		return tokenType, "0"
+	}
+	return tokenType, strconv.FormatInt(val, 10)
+}
+
+func isHexDigit(ch rune) bool {
+	return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'F') || (ch >= 'a' && ch <= 'f')
 }
 
 // Error is called by the goyacc parser on syntax errors.

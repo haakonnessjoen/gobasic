@@ -189,8 +189,10 @@ type DataStatement struct {
 func (s *DataStatement) nodeType() string { return "Data" }
 func (s *DataStatement) statementNode()   {}
 
-// RestoreStatement: RESTORE
-type RestoreStatement struct{}
+// RestoreStatement: RESTORE [line#]
+type RestoreStatement struct {
+	Target int // 0 = restore to beginning
+}
 
 func (s *RestoreStatement) nodeType() string { return "Restore" }
 func (s *RestoreStatement) statementNode()   {}
@@ -378,11 +380,13 @@ type WriteFileStatement struct {
 func (s *WriteFileStatement) nodeType() string { return "WriteFile" }
 func (s *WriteFileStatement) statementNode()   {}
 
-// OpenStatement: OPEN filename FOR mode AS #n
+// OpenStatement: OPEN filename FOR mode AS #n [LEN = reclen]
 type OpenStatement struct {
 	Filename Expression
-	Mode     string // "INPUT", "OUTPUT", "APPEND"
+	Mode     string     // "INPUT", "OUTPUT", "APPEND", "RANDOM" (empty for old-style)
+	ModeExpr Expression // for old-style OPEN "mode",#n,"file" — mode letter expression
 	FileNum  Expression
+	RecLen   Expression // nil unless RANDOM mode with explicit record length
 }
 func (s *OpenStatement) nodeType() string { return "Open" }
 func (s *OpenStatement) statementNode()   {}
@@ -393,3 +397,126 @@ type CloseStatement struct {
 }
 func (s *CloseStatement) nodeType() string { return "Close" }
 func (s *CloseStatement) statementNode()   {}
+
+// PrintFileStatement: PRINT #n, items
+type PrintFileStatement struct {
+	FileNum Expression
+	Items   []PrintItem
+}
+func (s *PrintFileStatement) nodeType() string { return "PrintFile" }
+func (s *PrintFileStatement) statementNode()   {}
+
+// InputFileStatement: INPUT #n, var1, var2, ...
+type InputFileStatement struct {
+	FileNum   Expression
+	Variables []string
+}
+func (s *InputFileStatement) nodeType() string { return "InputFile" }
+func (s *InputFileStatement) statementNode()   {}
+
+// LineInputFileStatement: LINE INPUT #n, var$
+type LineInputFileStatement struct {
+	FileNum  Expression
+	Variable string
+}
+func (s *LineInputFileStatement) nodeType() string { return "LineInputFile" }
+func (s *LineInputFileStatement) statementNode()   {}
+
+// OptionBaseStatement: OPTION BASE 0 | OPTION BASE 1
+type OptionBaseStatement struct {
+	Base int
+}
+func (s *OptionBaseStatement) nodeType() string { return "OptionBase" }
+func (s *OptionBaseStatement) statementNode()   {}
+
+// EraseStatement: ERASE array1, array2, ...
+type EraseStatement struct {
+	Arrays []string
+}
+func (s *EraseStatement) nodeType() string { return "Erase" }
+func (s *EraseStatement) statementNode()   {}
+
+// LprintStatement: LPRINT [items]
+type LprintStatement struct {
+	Items []PrintItem
+}
+func (s *LprintStatement) nodeType() string { return "Lprint" }
+func (s *LprintStatement) statementNode()   {}
+
+// LprintUsingStatement: LPRINT USING format$; items
+type LprintUsingStatement struct {
+	Format            Expression
+	Items             []Expression
+	TrailingSemicolon bool
+}
+func (s *LprintUsingStatement) nodeType() string { return "LprintUsing" }
+func (s *LprintUsingStatement) statementNode()   {}
+
+// TronStatement: TRON (enable line trace)
+type TronStatement struct{}
+func (s *TronStatement) nodeType() string { return "Tron" }
+func (s *TronStatement) statementNode()   {}
+
+// TroffStatement: TROFF (disable line trace)
+type TroffStatement struct{}
+func (s *TroffStatement) nodeType() string { return "Troff" }
+func (s *TroffStatement) statementNode()   {}
+
+// FieldStatement: FIELD #n, width AS var$, ...
+type FieldItem struct {
+	Width    Expression
+	Variable string
+}
+type FieldStatement struct {
+	FileNum Expression
+	Fields  []FieldItem
+}
+func (s *FieldStatement) nodeType() string { return "Field" }
+func (s *FieldStatement) statementNode()   {}
+
+// LsetStatement: LSET var$ = expr
+type LsetStatement struct {
+	Variable string
+	Value    Expression
+}
+func (s *LsetStatement) nodeType() string { return "Lset" }
+func (s *LsetStatement) statementNode()   {}
+
+// RsetStatement: RSET var$ = expr
+type RsetStatement struct {
+	Variable string
+	Value    Expression
+}
+func (s *RsetStatement) nodeType() string { return "Rset" }
+func (s *RsetStatement) statementNode()   {}
+
+// PutStatement: PUT #n [,record]
+type PutStatement struct {
+	FileNum Expression
+	Record  Expression // nil = next record
+}
+func (s *PutStatement) nodeType() string { return "Put" }
+func (s *PutStatement) statementNode()   {}
+
+// GetStatement: GET #n [,record]
+type GetStatement struct {
+	FileNum Expression
+	Record  Expression // nil = next record
+}
+func (s *GetStatement) nodeType() string { return "Get" }
+func (s *GetStatement) statementNode()   {}
+
+// PokeStatement: POKE addr, val (stub — no-op)
+type PokeStatement struct{}
+func (s *PokeStatement) nodeType() string { return "Poke" }
+func (s *PokeStatement) statementNode()   {}
+
+// WidthStatement: WIDTH [dev,] cols (stub — no-op)
+type WidthStatement struct{}
+func (s *WidthStatement) nodeType() string { return "Width" }
+func (s *WidthStatement) statementNode()   {}
+
+// NullStatement: NULL n (stub — no-op)
+type NullStatement struct{}
+func (s *NullStatement) nodeType() string { return "Null" }
+func (s *NullStatement) statementNode()   {}

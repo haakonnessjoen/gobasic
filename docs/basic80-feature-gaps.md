@@ -7,17 +7,23 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 ### Core Language
 - `PRINT` with semicolon, comma, multiple expressions, bare PRINT, juxtaposed items (no separator)
 - `PRINT USING` — formatted output with format strings, trailing semicolon suppresses newline
+- `PRINT #n, items` — output to file
+- `INPUT` (with optional prompt, semicolon or comma delimiter, multiple variables with re-prompting)
+- `INPUT #n, var_list` — read from file (comma-separated, strips quotes from WRITE# output)
+- `LINE INPUT` — read entire line including commas
+- `LINE INPUT #n, var$` — read entire line from file
 - `GOTO`, `GOSUB`/`RETURN`
 - `IF`/`THEN`/`ELSE` (with compound statements in branches)
 - `LET` (explicit and implicit assignment)
-- `INPUT` (with optional prompt, semicolon or comma delimiter, multiple variables with re-prompting)
-- `LINE INPUT` — read entire line including commas
 - `FOR`/`NEXT`/`STEP`/`TO`
+- `NEXT var1, var2` — close multiple loops in one statement
 - `WHILE`/`WEND`
 - `ON...GOTO` / `ON...GOSUB`
 - `ON ERROR GOTO` / `RESUME` / `RESUME NEXT` / `RESUME linenum` / `ERROR n` / `ERR` / `ERL`
-- `READ` / `DATA` / `RESTORE` (including unquoted DATA strings, array element targets)
+- `READ` / `DATA` / `RESTORE [line#]` (including unquoted DATA strings, array element targets, targeted restore)
 - `DIM` (arrays, multi-dimensional)
+- `OPTION BASE 0` / `OPTION BASE 1` — set array lower bound
+- `ERASE array1, array2` — remove arrays from memory (allows re-DIM)
 - `DEF FN` (user-defined functions, 0+ params)
 - `REM` (comments)
 - `'` (apostrophe) — comment shorthand, equivalent to REM
@@ -30,11 +36,23 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 - `COMMON var1, var2` — preserve variables across CHAIN
 - `CLEAR` — reset all variables, arrays, and user functions (optional args accepted but ignored)
 - `WRITE` — comma-delimited output with quoted strings
-- `WRITE#` — write to file handle
-- `OPEN filename FOR INPUT/OUTPUT/APPEND AS #n`
-- `CLOSE [#n]`
+- `WRITE #n` — write to file handle
+- `LPRINT` / `LPRINT USING` — printer output (mapped to stderr)
+- `TRON` / `TROFF` — execution trace (prints `[linenum]` as each line executes)
+- `POKE addr, val` — accepted as no-op
+- `WIDTH` / `NULL` — accepted as no-ops
+- `MID$(var$, start [, len]) = expr` — in-place substring assignment
 - `DEFINT`/`DEFSNG`/`DEFDBL`/`DEFSTR` — parsed and accepted (no-op, interpreter uses dynamic typing)
 - `%INCLUDE "filename"` — preprocessor file inclusion
+
+### File I/O
+- `OPEN filename FOR INPUT/OUTPUT/APPEND/RANDOM AS #n [LEN = reclen]` — new-style OPEN
+- `OPEN "mode", #n, "filename" [, reclen]` — old-style OPEN (mode letters I/O/R/A)
+- `CLOSE [#n1 [, #n2 ...]]` — close one, multiple, or all files
+- `FIELD #n, width AS var$, ...` — allocate random-access file buffer fields
+- `LSET var$ = expr` / `RSET var$ = expr` — left/right-justify in field buffer
+- `PUT #n [, record]` — write random-access record
+- `GET #n [, record]` — read random-access record
 
 ### Operators
 - Arithmetic: `+` `-` `*` `/` `^` `\` `MOD`
@@ -51,13 +69,24 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 #### String
 `LEN`, `LEFT$`, `RIGHT$`, `MID$`, `CHR$`, `ASC`, `STR$`, `VAL`, `INSTR`, `SPACE$`, `STRING$`, `INPUT$`, `OCT$`, `HEX$`
 
+#### File I/O
+`EOF(n)`, `LOC(n)`, `LOF(n)`
+
+#### Type Conversion (Random-Access File)
+`CVI`, `CVS`, `CVD`, `MKI$`, `MKS$`, `MKD$`
+
 #### Print
 `TAB(n)`, `SPC(n)`
+
+#### Stubs (return default values)
+`PEEK(addr)` → 0, `FRE(expr)` → 65536, `LPOS(x)` → 0
 
 ### Lexer Features
 - Line numbers
 - Decimal, integer, and scientific notation number literals (1E10, 1.5E-3)
 - Leading decimal point (.5)
+- Hex literals (`&HFF`, `&hff`)
+- Octal literals (`&O77`, `&o77`, `&77`)
 - Number type suffixes (`!`, `#`, `%`) — consumed and ignored
 - Quoted string literals (unterminated strings end at line break)
 - String variables (`A$` naming convention)
@@ -73,21 +102,14 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 
 ## Remaining Gaps
 
-### Easy to Implement
-- `OPTION BASE 1` — set array lower bound to 1 instead of 0
-- `LPRINT` / `LPOS` — printer output (could map to stderr or file)
-- `LPRINT` / `LPOS` — printer output (could map to stderr or file)
-
 ### Medium Effort
 - `INKEY$` — non-blocking keyboard read (requires terminal raw mode)
-- `LSET` / `RSET` — left/right justify strings in fixed-length fields
-- `FIELD` / `GET` / `PUT` — random-access file I/O buffer management
+- `CONT` — continue execution after STOP (would need to preserve interpreter state)
 
-### Significant Effort
-- File I/O: `OPEN`, `CLOSE`, `PRINT#`, `INPUT#`, `LINE INPUT#`, `EOF()`, `LOC()`, `LOF()`
-
-### Not Applicable
-- `PEEK()` / `POKE` — memory access (no memory model)
+### Not Applicable / Low Priority
+- `PEEK()` / `POKE` — stubbed (POKE is no-op, PEEK returns 0)
 - `DEF USR` / `USR()` / `CALL` — assembly language interface (no native code)
 - `VARPTR` — variable memory address
-- `WAIT` — port I/O wait
+- `WAIT` / `OUT` — port I/O
+- `AUTO` / `DELETE` / `EDIT` / `LIST` / `LOAD` / `MERGE` / `NEW` / `RENUM` / `RUN` / `SAVE` — IDE/shell commands (not needed in batch interpreter)
+- `CLOAD` / `CSAVE` / `MOTOR` — cassette tape operations

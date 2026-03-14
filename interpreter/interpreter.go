@@ -20,6 +20,7 @@ import (
 type BasicArray struct {
 	Dims []int
 	Data []Value
+	Base int // OPTION BASE (0 or 1)
 }
 
 type forFrame struct {
@@ -67,9 +68,20 @@ func (e *basicError) Error() string {
 }
 
 type openFile struct {
-	file    *os.File
-	mode    string // "INPUT", "OUTPUT", "APPEND"
-	scanner *bufio.Scanner
+	file        *os.File
+	mode        string // "INPUT", "OUTPUT", "APPEND", "RANDOM"
+	scanner     *bufio.Scanner
+	recLen      int               // record length for RANDOM mode
+	recNum      int               // current record number (1-based)
+	buffer      []byte            // record buffer for FIELD/GET/PUT
+	fields      []fieldAlloc      // FIELD allocations
+	pendingLine string            // line buffered by EOF() lookahead
+	hasPending  bool              // true if pendingLine is valid
+}
+
+type fieldAlloc struct {
+	width    int
+	variable string
 }
 
 // ChainSignal is returned when a CHAIN statement executes.
@@ -107,6 +119,10 @@ type Interpreter struct {
 	errorPC      int // pc where error occurred (for RESUME)
 	commonVars   map[string]bool // variables declared COMMON (survive CHAIN)
 	files        map[int]*openFile // file handles for OPEN/CLOSE/WRITE#
+	optionBase   int  // 0 or 1 (set by OPTION BASE)
+	traceOn      bool // TRON/TROFF trace mode
+	lprinter     io.Writer // output for LPRINT (defaults to stderr)
+	dataLineMap  map[int]int // DATA line number → index into dataList where its values start
 }
 
 func New(program *parser.Program) *Interpreter {
@@ -115,6 +131,7 @@ func New(program *parser.Program) *Interpreter {
 		lineMap:      make(map[int]int),
 		output:       os.Stdout,
 		input:        os.Stdin,
+		lprinter:     os.Stderr,
 		vars:         make(map[string]Value),
 		arrays:       make(map[string]*BasicArray),
 		fns:          make(map[string]*parser.DefFnStatement),
@@ -122,6 +139,7 @@ func New(program *parser.Program) *Interpreter {
 		errorHandler: -1,
 		commonVars:   make(map[string]bool),
 		files:        make(map[int]*openFile),
+		dataLineMap:  make(map[int]int),
 	}
 
 	// Sort lines by number, then flatten compounds into individual steps
@@ -222,11 +240,14 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 	interp.scanner = bufio.NewScanner(interp.input)
 	steps := 0
 
-	// Pre-execution: collect all DATA values
+	// Pre-execution: collect all DATA values (track line → dataList offset)
 	interp.dataList = nil
 	interp.dataPtr = 0
 	for _, step := range interp.steps {
 		if ds, ok := step.stmt.(*parser.DataStatement); ok {
+			if _, exists := interp.dataLineMap[step.lineNum]; !exists {
+				interp.dataLineMap[step.lineNum] = len(interp.dataList)
+			}
 			for _, expr := range ds.Values {
 				val, _ := interp.evalExpression(expr)
 				interp.dataList = append(interp.dataList, val)
@@ -243,6 +264,10 @@ func (interp *Interpreter) RunWithLimit(maxSteps int) error {
 		}
 
 		step := interp.steps[interp.pc]
+
+		if interp.traceOn {
+			fmt.Fprintf(interp.output, "[%d]", step.lineNum)
+		}
 
 		jumped, err := interp.execStatement(step.stmt, step.lineNum)
 		if err != nil {
@@ -492,7 +517,26 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		return false, nil
 
 	case *parser.RestoreStatement:
-		interp.dataPtr = 0
+		if s.Target > 0 {
+			if idx, ok := interp.dataLineMap[s.Target]; ok {
+				interp.dataPtr = idx
+			} else {
+				// Find next DATA line at or after target
+				bestLine := -1
+				for ln := range interp.dataLineMap {
+					if ln >= s.Target && (bestLine < 0 || ln < bestLine) {
+						bestLine = ln
+					}
+				}
+				if bestLine >= 0 {
+					interp.dataPtr = interp.dataLineMap[bestLine]
+				} else {
+					interp.dataPtr = len(interp.dataList) // past end
+				}
+			}
+		} else {
+			interp.dataPtr = 0
+		}
 		return false, nil
 
 	case *parser.DimStatement:
@@ -780,22 +824,56 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 		if _, exists := interp.files[fnum]; exists {
 			return false, fmt.Errorf("line %d: file #%d already open", lineNum, fnum)
 		}
+		// Resolve mode — for old-style OPEN, mode comes from ModeExpr
+		mode := s.Mode
+		if mode == "" && s.ModeExpr != nil {
+			mv, err := interp.evalExpression(s.ModeExpr)
+			if err != nil {
+				return false, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			switch strings.ToUpper(mv.StrVal) {
+			case "I":
+				mode = "INPUT"
+			case "O":
+				mode = "OUTPUT"
+			case "A":
+				mode = "APPEND"
+			case "R":
+				mode = "RANDOM"
+			default:
+				return false, fmt.Errorf("line %d: invalid file mode: %s", lineNum, mv.StrVal)
+			}
+		}
 		var flag int
-		switch s.Mode {
+		switch mode {
 		case "INPUT":
 			flag = os.O_RDONLY
 		case "OUTPUT":
 			flag = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 		case "APPEND":
 			flag = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+		case "RANDOM":
+			flag = os.O_RDWR | os.O_CREATE
 		}
 		file, err := os.OpenFile(fnVal.StrVal, flag, 0644)
 		if err != nil {
 			return false, fmt.Errorf("line %d: %w", lineNum, err)
 		}
-		of := &openFile{file: file, mode: s.Mode}
-		if s.Mode == "INPUT" {
+		of := &openFile{file: file, mode: mode}
+		if mode == "INPUT" {
 			of.scanner = bufio.NewScanner(file)
+		}
+		if mode == "RANDOM" {
+			of.recLen = 128 // default record length
+			if s.RecLen != nil {
+				rlVal, err := interp.evalExpression(s.RecLen)
+				if err != nil {
+					return false, fmt.Errorf("line %d: %w", lineNum, err)
+				}
+				of.recLen = int(rlVal.NumVal)
+			}
+			of.buffer = make([]byte, of.recLen)
+			of.recNum = 1
 		}
 		interp.files[fnum] = of
 		return false, nil
@@ -821,6 +899,322 @@ func (interp *Interpreter) execStatement(stmt any, lineNum int) (jumped bool, er
 			}
 		}
 		return false, nil
+
+	case *parser.PrintFileStatement:
+		fnVal, err := interp.evalExpression(s.FileNum)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		fnum := int(fnVal.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+		}
+		if len(s.Items) == 0 {
+			fmt.Fprintln(f.file)
+			return false, nil
+		}
+		for _, item := range s.Items {
+			if item.Expr != nil {
+				val, err := interp.evalExpression(item.Expr)
+				if err != nil {
+					return false, fmt.Errorf("line %d: %w", lineNum, err)
+				}
+				fmt.Fprint(f.file, val.PrintString())
+			}
+			switch item.Separator {
+			case ",":
+				fmt.Fprint(f.file, strings.Repeat(" ", 14))
+			case ";":
+				// No spacing
+			}
+		}
+		last := s.Items[len(s.Items)-1]
+		if last.Separator == "" {
+			fmt.Fprintln(f.file)
+		}
+		return false, nil
+
+	case *parser.InputFileStatement:
+		fnVal, err := interp.evalExpression(s.FileNum)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		fnum := int(fnVal.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+		}
+		if f.scanner == nil {
+			return false, fmt.Errorf("line %d: file #%d not open for input", lineNum, fnum)
+		}
+		// Read comma-separated values from file, across lines if needed
+		var parts []string
+		for len(parts) < len(s.Variables) {
+			var text string
+			if f.hasPending {
+				text = f.pendingLine
+				f.hasPending = false
+			} else if !f.scanner.Scan() {
+				return false, fmt.Errorf("line %d: INPUT #%d: end of file", lineNum, fnum)
+			} else {
+				text = f.scanner.Text()
+			}
+			for _, p := range strings.Split(text, ",") {
+				parts = append(parts, strings.TrimSpace(p))
+			}
+		}
+		for i, varName := range s.Variables {
+			part := parts[i]
+			// Strip surrounding quotes if present (WRITE# outputs quoted strings)
+			if len(part) >= 2 && part[0] == '"' && part[len(part)-1] == '"' {
+				part = part[1 : len(part)-1]
+			}
+			if strings.HasSuffix(varName, "$") {
+				interp.vars[varName] = StrValue(part)
+			} else {
+				val, err := strconv.ParseFloat(part, 64)
+				if err != nil {
+					return false, fmt.Errorf("line %d: INPUT #%d: invalid number: %s", lineNum, fnum, part)
+				}
+				interp.vars[varName] = NumValue(val)
+			}
+		}
+		return false, nil
+
+	case *parser.LineInputFileStatement:
+		fnVal, err := interp.evalExpression(s.FileNum)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		fnum := int(fnVal.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+		}
+		if f.scanner == nil {
+			return false, fmt.Errorf("line %d: file #%d not open for input", lineNum, fnum)
+		}
+		var text string
+		if f.hasPending {
+			text = f.pendingLine
+			f.hasPending = false
+		} else if !f.scanner.Scan() {
+			return false, fmt.Errorf("line %d: LINE INPUT #%d: end of file", lineNum, fnum)
+		} else {
+			text = f.scanner.Text()
+		}
+		interp.vars[s.Variable] = StrValue(text)
+		return false, nil
+
+	case *parser.OptionBaseStatement:
+		interp.optionBase = s.Base
+		return false, nil
+
+	case *parser.EraseStatement:
+		for _, name := range s.Arrays {
+			delete(interp.arrays, name)
+		}
+		return false, nil
+
+	case *parser.LprintStatement:
+		if len(s.Items) == 0 {
+			fmt.Fprintln(interp.lprinter)
+			return false, nil
+		}
+		for _, item := range s.Items {
+			if item.Expr != nil {
+				val, err := interp.evalExpression(item.Expr)
+				if err != nil {
+					return false, fmt.Errorf("line %d: %w", lineNum, err)
+				}
+				fmt.Fprint(interp.lprinter, val.PrintString())
+			}
+			if item.Separator == "," {
+				fmt.Fprint(interp.lprinter, strings.Repeat(" ", 14))
+			}
+		}
+		last := s.Items[len(s.Items)-1]
+		if last.Separator == "" {
+			fmt.Fprintln(interp.lprinter)
+		}
+		return false, nil
+
+	case *parser.LprintUsingStatement:
+		// Reuse PRINT USING logic but write to lprinter
+		ps := &parser.PrintUsingStatement{Format: s.Format, Items: s.Items, TrailingSemicolon: s.TrailingSemicolon}
+		savedOutput := interp.output
+		interp.output = interp.lprinter
+		result, err := interp.execPrintUsing(ps, lineNum)
+		interp.output = savedOutput
+		return result, err
+
+	case *parser.TronStatement:
+		interp.traceOn = true
+		return false, nil
+
+	case *parser.TroffStatement:
+		interp.traceOn = false
+		return false, nil
+
+	case *parser.FieldStatement:
+		fnVal, err := interp.evalExpression(s.FileNum)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		fnum := int(fnVal.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+		}
+		if f.mode != "RANDOM" {
+			return false, fmt.Errorf("line %d: FIELD requires random access file", lineNum)
+		}
+		f.fields = nil
+		totalWidth := 0
+		for _, fi := range s.Fields {
+			wVal, err := interp.evalExpression(fi.Width)
+			if err != nil {
+				return false, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			w := int(wVal.NumVal)
+			totalWidth += w
+			if totalWidth > f.recLen {
+				return false, fmt.Errorf("line %d: FIELD overflow (total %d > record length %d)", lineNum, totalWidth, f.recLen)
+			}
+			f.fields = append(f.fields, fieldAlloc{width: w, variable: fi.Variable})
+		}
+		return false, nil
+
+	case *parser.LsetStatement:
+		val, err := interp.evalExpression(s.Value)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		// Get current field width from variable's current value
+		old := interp.vars[s.Variable].StrVal
+		width := len(old)
+		if width == 0 {
+			width = len(val.StrVal)
+		}
+		src := val.StrVal
+		if len(src) >= width {
+			interp.vars[s.Variable] = StrValue(src[:width])
+		} else {
+			interp.vars[s.Variable] = StrValue(src + strings.Repeat(" ", width-len(src)))
+		}
+		return false, nil
+
+	case *parser.RsetStatement:
+		val, err := interp.evalExpression(s.Value)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		old := interp.vars[s.Variable].StrVal
+		width := len(old)
+		if width == 0 {
+			width = len(val.StrVal)
+		}
+		src := val.StrVal
+		if len(src) >= width {
+			interp.vars[s.Variable] = StrValue(src[:width])
+		} else {
+			interp.vars[s.Variable] = StrValue(strings.Repeat(" ", width-len(src)) + src)
+		}
+		return false, nil
+
+	case *parser.PutStatement:
+		fnVal, err := interp.evalExpression(s.FileNum)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		fnum := int(fnVal.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+		}
+		if f.mode != "RANDOM" {
+			return false, fmt.Errorf("line %d: PUT requires random access file", lineNum)
+		}
+		recNum := f.recNum
+		if s.Record != nil {
+			rv, err := interp.evalExpression(s.Record)
+			if err != nil {
+				return false, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			recNum = int(rv.NumVal)
+		}
+		// Pack field variables into buffer
+		for i := range f.buffer {
+			f.buffer[i] = ' '
+		}
+		offset := 0
+		for _, fa := range f.fields {
+			src := interp.vars[fa.variable].StrVal
+			for j := 0; j < fa.width && offset+j < len(f.buffer); j++ {
+				if j < len(src) {
+					f.buffer[offset+j] = src[j]
+				}
+			}
+			offset += fa.width
+		}
+		// Write to file at record position
+		fileOffset := int64(recNum-1) * int64(f.recLen)
+		_, err = f.file.WriteAt(f.buffer, fileOffset)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		f.recNum = recNum + 1
+		return false, nil
+
+	case *parser.GetStatement:
+		fnVal, err := interp.evalExpression(s.FileNum)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		fnum := int(fnVal.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return false, fmt.Errorf("line %d: file #%d not open", lineNum, fnum)
+		}
+		if f.mode != "RANDOM" {
+			return false, fmt.Errorf("line %d: GET requires random access file", lineNum)
+		}
+		recNum := f.recNum
+		if s.Record != nil {
+			rv, err := interp.evalExpression(s.Record)
+			if err != nil {
+				return false, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			recNum = int(rv.NumVal)
+		}
+		// Read from file at record position
+		fileOffset := int64(recNum-1) * int64(f.recLen)
+		for i := range f.buffer {
+			f.buffer[i] = ' '
+		}
+		f.file.ReadAt(f.buffer, fileOffset)
+		// Unpack buffer into field variables
+		offset := 0
+		for _, fa := range f.fields {
+			end := offset + fa.width
+			if end > len(f.buffer) {
+				end = len(f.buffer)
+			}
+			interp.vars[fa.variable] = StrValue(string(f.buffer[offset:end]))
+			offset += fa.width
+		}
+		f.recNum = recNum + 1
+		return false, nil
+
+	case *parser.PokeStatement:
+		return false, nil // stub
+
+	case *parser.WidthStatement:
+		return false, nil // stub
+
+	case *parser.NullStatement:
+		return false, nil // stub
 
 	default:
 		return false, fmt.Errorf("line %d: unknown statement type", lineNum)
@@ -1016,9 +1410,9 @@ func boolVal(b bool) Value {
 func (interp *Interpreter) dimArray(name string, dims []int) *BasicArray {
 	size := 1
 	for _, d := range dims {
-		size *= (d + 1)
+		size *= (d + 1 - interp.optionBase)
 	}
-	arr := &BasicArray{Dims: dims, Data: make([]Value, size)}
+	arr := &BasicArray{Dims: dims, Data: make([]Value, size), Base: interp.optionBase}
 	interp.arrays[name] = arr
 	return arr
 }
@@ -1063,11 +1457,11 @@ func flatIndex(arr *BasicArray, indices []int) (int, error) {
 	idx := 0
 	multiplier := 1
 	for i := len(indices) - 1; i >= 0; i-- {
-		if indices[i] < 0 || indices[i] > arr.Dims[i] {
+		if indices[i] < arr.Base || indices[i] > arr.Dims[i] {
 			return 0, fmt.Errorf("subscript out of range: %d (max %d)", indices[i], arr.Dims[i])
 		}
-		idx += indices[i] * multiplier
-		multiplier *= (arr.Dims[i] + 1)
+		idx += (indices[i] - arr.Base) * multiplier
+		multiplier *= (arr.Dims[i] + 1 - arr.Base)
 	}
 	return idx, nil
 }
@@ -1134,6 +1528,10 @@ var builtinFuncs = map[string]bool{
 	"INPUT$": true, "INP": true, "POS": true,
 	"OCT$": true, "HEX$": true,
 	"CINT": true, "CSNG": true, "CDBL": true,
+	"EOF": true, "FRE": true, "PEEK": true,
+	"LOC": true, "LOF": true, "LPOS": true,
+	"CVI": true, "CVS": true, "CVD": true,
+	"MKI$": true, "MKS$": true, "MKD$": true,
 }
 
 func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression) (Value, error, bool) {
@@ -1311,6 +1709,93 @@ func (interp *Interpreter) callBuiltinFunc(name string, args []parser.Expression
 		return NumValue(float64(int(math.Round(val.NumVal)))), nil, true
 	case "CSNG", "CDBL":
 		return NumValue(val.NumVal), nil, true
+	case "EOF":
+		fnum := int(val.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return Value{}, fmt.Errorf("EOF: file #%d not open", fnum), true
+		}
+		if f.scanner == nil {
+			return NumValue(0), nil, true
+		}
+		// Peek: try to scan; if fails, we're at EOF
+		atEOF := !f.scanner.Scan()
+		if atEOF {
+			return NumValue(-1), nil, true // TRUE
+		}
+		// We consumed a line — we need to "un-scan" it.
+		// Buffer the scanned text for the next INPUT# to use.
+		f.pendingLine = f.scanner.Text()
+		f.hasPending = true
+		return NumValue(0), nil, true // FALSE
+	case "FRE":
+		return NumValue(65536), nil, true // stub: return large value
+	case "PEEK":
+		return NumValue(0), nil, true // stub
+	case "LPOS":
+		return NumValue(0), nil, true // stub: printer position
+	case "LOC":
+		fnum := int(val.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return Value{}, fmt.Errorf("LOC: file #%d not open", fnum), true
+		}
+		if f.mode == "RANDOM" {
+			return NumValue(float64(f.recNum - 1)), nil, true
+		}
+		pos, _ := f.file.Seek(0, io.SeekCurrent)
+		return NumValue(float64(pos / 128)), nil, true
+	case "LOF":
+		fnum := int(val.NumVal)
+		f, ok := interp.files[fnum]
+		if !ok {
+			return Value{}, fmt.Errorf("LOF: file #%d not open", fnum), true
+		}
+		info, err := f.file.Stat()
+		if err != nil {
+			return NumValue(0), nil, true
+		}
+		return NumValue(float64(info.Size())), nil, true
+	case "CVI":
+		// Convert 2-byte string to integer
+		s := val.StrVal
+		if len(s) < 2 {
+			s = s + strings.Repeat("\x00", 2-len(s))
+		}
+		v := int16(s[0]) | int16(s[1])<<8
+		return NumValue(float64(v)), nil, true
+	case "CVS":
+		// Convert 4-byte string to single-precision float
+		s := val.StrVal
+		if len(s) < 4 {
+			s = s + strings.Repeat("\x00", 4-len(s))
+		}
+		bits := uint32(s[0]) | uint32(s[1])<<8 | uint32(s[2])<<16 | uint32(s[3])<<24
+		return NumValue(float64(math.Float32frombits(bits))), nil, true
+	case "CVD":
+		// Convert 8-byte string to double-precision float
+		s := val.StrVal
+		if len(s) < 8 {
+			s = s + strings.Repeat("\x00", 8-len(s))
+		}
+		bits := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
+			uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
+		return NumValue(math.Float64frombits(bits)), nil, true
+	case "MKI$":
+		// Convert integer to 2-byte string
+		v := int16(val.NumVal)
+		return StrValue(string([]byte{byte(v), byte(v >> 8)})), nil, true
+	case "MKS$":
+		// Convert single-precision to 4-byte string
+		bits := math.Float32bits(float32(val.NumVal))
+		return StrValue(string([]byte{byte(bits), byte(bits >> 8), byte(bits >> 16), byte(bits >> 24)})), nil, true
+	case "MKD$":
+		// Convert double-precision to 8-byte string
+		bits := math.Float64bits(val.NumVal)
+		return StrValue(string([]byte{
+			byte(bits), byte(bits >> 8), byte(bits >> 16), byte(bits >> 24),
+			byte(bits >> 32), byte(bits >> 40), byte(bits >> 48), byte(bits >> 56),
+		})), nil, true
 	case "CHR$":
 		return StrValue(string(rune(int(val.NumVal)))), nil, true
 	case "ASC":

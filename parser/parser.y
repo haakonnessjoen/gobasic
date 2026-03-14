@@ -26,11 +26,13 @@ var result *Program
 	nums        []int
 	readtargets []ReadTarget
 	readtarget  ReadTarget
+	fielditems  []FieldItem
+	fielditem   FieldItem
 }
 
 %token <num> NUMBER
 %token <str> STRING IDENT
-%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON CLEAR SYSTEM DEFINT DEFSNG DEFDBL DEFSTR WRITE OPEN CLOSE AS APPEND OUTPUT
+%token PRINT GOTO LET NEWLINE ILLEGAL IF THEN ELSE INPUT FOR TO STEP NEXT GOSUB RETURN END REM READ DATA RESTORE DIM ON WHILE WEND DEF RANDOMIZE STOP SWAP LINE CLS ERROR RESUME USING CHAIN COMMON CLEAR SYSTEM DEFINT DEFSNG DEFDBL DEFSTR WRITE OPEN CLOSE AS APPEND OUTPUT LPRINT TRON TROFF ERASE OPTION BASE FIELD LSET RSET PUT GET POKE WIDTH NULL RANDOM
 %token LTEQ GTEQ NOTEQ
 %token AND OR NOT XOR EQV IMP
 %token MOD
@@ -63,6 +65,9 @@ var result *Program
 %type <readtargets> read_list
 %type <readtarget>  read_target
 %type <nums> number_list
+%type <fielditems> field_list
+%type <fielditem> field_item
+%type <exprs> close_list
 
 %%
 
@@ -234,6 +239,15 @@ statement:
 	{
 		$$ = &NextStatement{Variable: $2}
 	}
+	| NEXT IDENT ',' ident_list
+	{
+		// NEXT I, J, K → CompoundStatement{NEXT I, NEXT J, NEXT K}
+		stmts := []Statement{&NextStatement{Variable: $2}}
+		for _, v := range $4 {
+			stmts = append(stmts, &NextStatement{Variable: v})
+		}
+		$$ = &CompoundStatement{Statements: stmts}
+	}
 	| GOSUB NUMBER
 	{
 		$$ = &GosubStatement{Target: int($2)}
@@ -297,6 +311,10 @@ statement:
 	| RESTORE
 	{
 		$$ = &RestoreStatement{}
+	}
+	| RESTORE NUMBER
+	{
+		$$ = &RestoreStatement{Target: int($2)}
 	}
 	| DIM dim_list
 	{
@@ -438,6 +456,131 @@ statement:
 	{
 		$$ = &ClearStatement{}
 	}
+	| PRINT '#' expression ',' print_list
+	{
+		$$ = &PrintFileStatement{FileNum: $3, Items: $5}
+	}
+	| PRINT '#' expression ','
+	{
+		$$ = &PrintFileStatement{FileNum: $3}
+	}
+	| INPUT '#' expression ',' ident_list
+	{
+		$$ = &InputFileStatement{FileNum: $3, Variables: $5}
+	}
+	| LINE INPUT '#' expression ',' IDENT
+	{
+		$$ = &LineInputFileStatement{FileNum: $4, Variable: $6}
+	}
+	| OPTION BASE NUMBER
+	{
+		$$ = &OptionBaseStatement{Base: int($3)}
+	}
+	| ERASE ident_list
+	{
+		$$ = &EraseStatement{Arrays: $2}
+	}
+	| LPRINT
+	{
+		$$ = &LprintStatement{}
+	}
+	| LPRINT print_list
+	{
+		$$ = &LprintStatement{Items: $2}
+	}
+	| LPRINT USING expression ';' expr_list
+	{
+		$$ = &LprintUsingStatement{Format: $3, Items: $5}
+	}
+	| LPRINT USING expression ';' expr_list ';'
+	{
+		$$ = &LprintUsingStatement{Format: $3, Items: $5, TrailingSemicolon: true}
+	}
+	| TRON
+	{
+		$$ = &TronStatement{}
+	}
+	| TROFF
+	{
+		$$ = &TroffStatement{}
+	}
+	| OPEN expression FOR RANDOM AS '#' expression
+	{
+		$$ = &OpenStatement{Filename: $2, Mode: "RANDOM", FileNum: $7}
+	}
+	| OPEN expression FOR RANDOM AS '#' expression IDENT '=' expression
+	{
+		// OPEN ... LEN = reclen (IDENT must be "LEN")
+		$$ = &OpenStatement{Filename: $2, Mode: "RANDOM", FileNum: $7, RecLen: $10}
+	}
+	| OPEN expression ',' '#' expression ',' expression
+	{
+		// Old-style: OPEN "mode", #n, "file"
+		$$ = &OpenStatement{Filename: $7, ModeExpr: $2, FileNum: $5}
+	}
+	| OPEN expression ',' '#' expression ',' expression ',' expression
+	{
+		// Old-style: OPEN "mode", #n, "file", reclen
+		$$ = &OpenStatement{Filename: $7, ModeExpr: $2, FileNum: $5, RecLen: $9}
+	}
+	| OPEN expression ',' expression ',' expression
+	{
+		// Old-style without #: OPEN "mode", n, "file"
+		$$ = &OpenStatement{Filename: $6, ModeExpr: $2, FileNum: $4}
+	}
+	| OPEN expression ',' expression ',' expression ',' expression
+	{
+		// Old-style without #: OPEN "mode", n, "file", reclen
+		$$ = &OpenStatement{Filename: $6, ModeExpr: $2, FileNum: $4, RecLen: $8}
+	}
+	| CLOSE '#' expression ',' close_list
+	{
+		$$ = &CloseStatement{FileNums: append([]Expression{$3}, $5...)}
+	}
+	| FIELD '#' expression ',' field_list
+	{
+		$$ = &FieldStatement{FileNum: $3, Fields: $5}
+	}
+	| LSET IDENT '=' expression
+	{
+		$$ = &LsetStatement{Variable: $2, Value: $4}
+	}
+	| RSET IDENT '=' expression
+	{
+		$$ = &RsetStatement{Variable: $2, Value: $4}
+	}
+	| PUT '#' expression
+	{
+		$$ = &PutStatement{FileNum: $3}
+	}
+	| PUT '#' expression ',' expression
+	{
+		$$ = &PutStatement{FileNum: $3, Record: $5}
+	}
+	| GET '#' expression
+	{
+		$$ = &GetStatement{FileNum: $3}
+	}
+	| GET '#' expression ',' expression
+	{
+		$$ = &GetStatement{FileNum: $3, Record: $5}
+	}
+	| POKE expression ',' expression
+	{
+		$$ = &PokeStatement{}
+	}
+	| WIDTH expression
+	{
+		$$ = &WidthStatement{}
+	}
+	| WIDTH expression ',' expression
+	{
+		$$ = &WidthStatement{}
+	}
+	| NULL expression
+	{
+		$$ = &NullStatement{}
+	}
 	;
 
 print_list:
@@ -556,6 +699,35 @@ number_list:
 	| number_list ',' NUMBER
 	{
 		$$ = append($1, int($3))
+	}
+	;
+
+close_list:
+	'#' expression
+	{
+		$$ = []Expression{$2}
+	}
+	| close_list ',' '#' expression
+	{
+		$$ = append($1, $4)
+	}
+	;
+
+field_list:
+	field_item
+	{
+		$$ = []FieldItem{$1}
+	}
+	| field_list ',' field_item
+	{
+		$$ = append($1, $3)
+	}
+	;
+
+field_item:
+	expression AS IDENT
+	{
+		$$ = FieldItem{Width: $1, Variable: $3}
 	}
 	;
 
@@ -729,6 +901,21 @@ var TokenTypes = map[string]int{
 	"CHAIN":     CHAIN,
 	"COMMON":    COMMON,
 	"CLEAR":     CLEAR,
+	"LPRINT":    LPRINT,
+	"TRON":      TRON,
+	"TROFF":     TROFF,
+	"ERASE":     ERASE,
+	"OPTION":    OPTION,
+	"BASE":      BASE,
+	"FIELD":     FIELD,
+	"LSET":      LSET,
+	"RSET":      RSET,
+	"PUT":       PUT,
+	"GET":       GET,
+	"POKE":      POKE,
+	"WIDTH":     WIDTH,
+	"NULL":      NULL,
+	"RANDOM":    RANDOM,
 }
 
 type basicLex struct {
