@@ -911,6 +911,30 @@ func TestNative_InputZero(t *testing.T) {
 	}
 }
 
+func TestNative_InputRedoOnInvalid(t *testing.T) {
+	src := "10 INPUT X\n20 PRINT X * 2\n"
+	out := runNativeWithInput(t, src, "hello\n21\n")
+	if out != "? ?Redo from start\n? 42\n" {
+		t.Errorf("got %q, want %q", out, "? ?Redo from start\n? 42\n")
+	}
+}
+
+func TestNative_InputRedoMultiple(t *testing.T) {
+	src := "10 INPUT X\n20 PRINT X\n"
+	out := runNativeWithInput(t, src, "abc\ndef\n42\n")
+	if out != "? ?Redo from start\n? ?Redo from start\n? 42\n" {
+		t.Errorf("got %q, want %q", out, "? ?Redo from start\n? ?Redo from start\n? 42\n")
+	}
+}
+
+func TestNative_InputRedoMultiVar(t *testing.T) {
+	src := "10 INPUT A, B\n20 PRINT A + B\n"
+	out := runNativeWithInput(t, src, "10,abc\n10,32\n")
+	if out != "? ?Redo from start\n? 42\n" {
+		t.Errorf("got %q, want %q", out, "? ?Redo from start\n? 42\n")
+	}
+}
+
 // --- addFloat64 dedup test ---
 
 func TestAddFloat64Dedup(t *testing.T) {

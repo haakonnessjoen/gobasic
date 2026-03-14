@@ -223,6 +223,7 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.addString("\t")
 	g.addString("?Out of string space\n")
 	g.addString("? ")
+	g.addString("?Redo from start\n")
 	for _, line := range program.Lines {
 		g.collectFromStatement(line.Statement)
 	}
@@ -943,6 +944,14 @@ func (g *basicARM64Gen) compileLineInput(s *parser.LineInputStatement, lineNum i
 }
 
 func (g *basicARM64Gen) compileInput(s *parser.InputStatement, lineNum int) {
+	// Save X21 so we can reset the string allocator on retry
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X21, SP, 0))
+
+	// .retry: restore X21 to pre-input state (no-op first time, resets on retry)
+	retryAddr := g.pos()
+	g.emit(encLdrUoff64(X21, SP, 0))
+
 	// Print prompt + "? "
 	if s.Prompt != "" {
 		g.emitWriteString(s.Prompt)
@@ -953,86 +962,92 @@ func (g *basicARM64Gen) compileInput(s *parser.InputStatement, lineNum int) {
 	g.readlineCalls = append(g.readlineCalls, g.pos())
 	g.emit(0) // placeholder BL readline
 
+	// redoTarget is where we jump on "?Redo from start" for any numeric parse failure
+	var redoPatches []int
+
 	if len(s.Variables) == 1 {
-		// Single variable: no comma splitting needed
-		g.compileInputAssignOne(s.Variables[0], lineNum)
+		g.compileInputAssignVar(s.Variables[0], &redoPatches)
 	} else {
-		// Multiple variables: parse comma-separated values from the line
-		// Save line ptr/len to stack
+		// Multiple variables: save line ptr/len
 		g.emit(encSubImm(1, SP, SP, 16, 0))
 		g.emit(encStrUoff64(X9, SP, 0))
 		g.emit(encStrUoff64(X10, SP, 8))
 
 		for i, varName := range s.Variables {
-			// Restore current line position
 			g.emit(encLdrUoff64(X9, SP, 0))
 			g.emit(encLdrUoff64(X10, SP, 8))
 
 			if i < len(s.Variables)-1 {
-				// Find next comma: scan X9[0..X10-1] for ','
-				// X11 = index into string
+				// Find next comma
 				g.emit(encMovz(1, X11, 0, 0))
 				scanLoop := g.pos()
 				g.emit(encCmpReg(1, X11, X10))
 				scanDone := g.pos()
-				g.emit(0) // B.GE (no comma found, use rest)
+				g.emit(0) // B.GE
 				g.emit(encLdrbReg(X12, X9, X11))
 				g.emit(encCmpImm(0, X12, ','))
 				commaFound := g.pos()
-				g.emit(0) // B.EQ found
+				g.emit(0) // B.EQ
 				g.emit(encAddImm(1, X11, X11, 1, 0))
 				g.emit(encB(scanLoop - g.pos()))
 
-				// .commaFound: X11 = index of comma
 				commaAddr := g.pos()
 				g.code[commaFound] = encBcond(COND_EQ, commaAddr-commaFound)
-				// Current token: ptr=X9, len=X11
-				g.emit(encMovReg(1, X10, X11)) // X10 = token length
-				// Advance line past comma: new_ptr = X9 + X11 + 1, new_len = old_len - X11 - 1
-				g.emit(encAddImm(1, X13, X11, 1, 0))    // X13 = X11 + 1
-				g.emit(encAddReg(1, X14, X9, X13))       // X14 = new ptr
-				// Reload original len from stack for subtraction
+				g.emit(encMovReg(1, X10, X11))
+				g.emit(encAddImm(1, X13, X11, 1, 0))
+				g.emit(encAddReg(1, X14, X9, X13))
 				g.emit(encLdrUoff64(X15, SP, 8))
-				g.emit(encSubReg(1, X15, X15, X13))      // X15 = remaining len
-				// Update stack with new position
+				g.emit(encSubReg(1, X15, X15, X13))
 				g.emit(encStrUoff64(X14, SP, 0))
 				g.emit(encStrUoff64(X15, SP, 8))
-				// Jump to assign
 				assignJump := g.pos()
-				g.emit(0) // B .assign
+				g.emit(0)
 
-				// .scanDone: no comma, use rest of string
 				scanDoneAddr := g.pos()
 				g.code[scanDone] = encBcond(COND_GE, scanDoneAddr-scanDone)
-				// X10 is already the full remaining length
-				// Mark line as consumed
 				g.emit(encAddReg(1, X14, X9, X10))
 				g.emit(encStrUoff64(X14, SP, 0))
 				g.emit(encMovz(1, X15, 0, 0))
 				g.emit(encStrUoff64(X15, SP, 8))
 
-				// .assign:
 				g.code[assignJump] = encB(g.pos() - assignJump)
 			}
-			// X9 = token ptr, X10 = token len (or full remaining for last var)
-			g.compileInputAssignOne(varName, lineNum)
+			g.compileInputAssignVar(varName, &redoPatches)
 		}
 		g.emit(encAddImm(1, SP, SP, 16, 0))
 	}
+
+	// Success: jump past the redo block
+	successJump := g.pos()
+	g.emit(0) // B .done
+
+	// .redo: print "?Redo from start", jump to .retry
+	redoAddr := g.pos()
+	for _, idx := range redoPatches {
+		g.code[idx] = encCbnz(1, X0, redoAddr-idx)
+	}
+	g.emitWriteString("?Redo from start\n")
+	g.emit(encB(retryAddr - g.pos()))
+
+	// .done:
+	g.code[successJump] = encB(g.pos() - successJump)
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // clean up saved X21
 }
 
-// compileInputAssignOne assigns the value in (X9, X10) to a variable.
-// For string vars: store ptr+len directly.
-// For numeric vars: call atof to convert string→float64, store result.
-func (g *basicARM64Gen) compileInputAssignOne(varName string, lineNum int) {
+// compileInputAssignVar assigns (X9, X10) to a variable.
+// For numeric vars, calls atof and appends a redo patch if parsing fails.
+func (g *basicARM64Gen) compileInputAssignVar(varName string, redoPatches *[]int) {
 	off := g.vars[varName]
 	if isStringVar(varName) {
 		g.emit(encStrUoff64(X9, X20, uint32(off)))
 		g.emit(encStrUoff64(X10, X20, uint32(off+8)))
 	} else {
-		// BL atof: input (X9, X10) → D0
+		// BL atof: (X9, X10) → D0, X0 = 0 success / 1 error
 		g.atofCalls = append(g.atofCalls, g.pos())
 		g.emit(0) // placeholder BL atof
+		// Check for parse error
+		*redoPatches = append(*redoPatches, g.pos())
+		g.emit(0) // placeholder CBNZ X0, .redo (patched via B.NE after CMP)
 		g.emit(encStrFpUoff(D0, X20, uint32(off)))
 	}
 }
@@ -1459,10 +1474,11 @@ func (g *basicARM64Gen) emitAtofSubroutine() {
 	g.emit(encStpPre64(X29, X30, SP, -16))
 	g.emit(encAddImm(1, X29, SP, 0, 0))
 
-	// D0 = 0.0 (accumulator), X11 = index, X12 = sign (0=pos, 1=neg)
+	// D0 = 0.0 (accumulator), X11 = index, X12 = sign, X3 = digit count
 	g.emit(encFmovFromGen(D0, XZR))
 	g.emit(encMovz(1, X11, 0, 0))
 	g.emit(encMovz(1, X12, 0, 0))
+	g.emit(encMovz(1, X3, 0, 0)) // digit count = 0
 
 	// Skip leading spaces
 	skipSpaceLoop := g.pos()
@@ -1518,6 +1534,7 @@ func (g *basicARM64Gen) emitAtofSubroutine() {
 	g.emit(encFmul(D0, D0, D1))     // D0 *= 10
 	g.emit(encScvtf(D2, X14))       // D2 = digit
 	g.emit(encFadd(D0, D0, D2))     // D0 += digit
+	g.emit(encAddImm(1, X3, X3, 1, 0)) // digit count++
 	g.emit(encAddImm(1, X11, X11, 1, 0))
 	g.emit(encB(intLoop - g.pos()))
 
@@ -1546,6 +1563,7 @@ func (g *basicARM64Gen) emitAtofSubroutine() {
 	g.emit(encScvtf(D2, X14))       // D2 = digit
 	g.emit(encFdiv(D2, D2, D3))     // D2 = digit / divisor
 	g.emit(encFadd(D0, D0, D2))     // D0 += fraction
+	g.emit(encAddImm(1, X3, X3, 1, 0)) // digit count++
 	// D3 *= 10 (increase divisor)
 	g.emit(encMovz(1, X15, 10, 0))
 	g.emit(encScvtf(D4, X15))
@@ -1563,11 +1581,25 @@ func (g *basicARM64Gen) emitAtofSubroutine() {
 
 	// If sign is negative, negate D0
 	noBranch := g.pos()
-	g.emit(0) // CBZ X12, .ret
+	g.emit(0) // CBZ X12, .check_digits
 	g.emit(encFneg(D0, D0))
-	retAddr := g.pos()
-	g.code[noBranch] = encCbz(1, X12, retAddr-noBranch)
 
+	// .check_digits: set X0 = (X3 == 0) ? 1 : 0
+	checkDigits := g.pos()
+	g.code[noBranch] = encCbz(1, X12, checkDigits-noBranch)
+	noErrorBranch := g.pos()
+	g.emit(0) // CBNZ X3, .success (at least one digit parsed)
+	g.emit(encMovz(1, X0, 1, 0)) // X0 = 1 (error: no digits)
+	successJump := g.pos()
+	g.emit(0) // B .ret
+
+	// .success:
+	successAddr := g.pos()
+	g.code[noErrorBranch] = encCbnz(1, X3, successAddr-noErrorBranch)
+	g.emit(encMovz(1, X0, 0, 0)) // X0 = 0 (success)
+
+	// .ret:
+	g.code[successJump] = encB(g.pos() - successJump)
 	g.emit(encLdpPost64(X29, X30, SP, 16))
 	g.emit(encRet())
 }

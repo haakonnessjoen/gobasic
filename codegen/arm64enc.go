@@ -163,6 +163,11 @@ func encCbz(sf, rn int, offsetInstr int) uint32 {
 	return uint32(sf)<<31 | 0b0110100<<24 | (uint32(offsetInstr)&0x7FFFF)<<5 | uint32(rn&0x1F)
 }
 
+// CBNZ Xn, #offset
+func encCbnz(sf, rn int, offsetInstr int) uint32 {
+	return uint32(sf)<<31 | 0b0110101<<24 | (uint32(offsetInstr)&0x7FFFF)<<5 | uint32(rn&0x1F)
+}
+
 // TBZ Xn, #bit, #offset (test bit and branch if zero)
 func encTbz(rn int, bit int, offsetInstr int) uint32 {
 	b5 := uint32((bit >> 5) & 1)
