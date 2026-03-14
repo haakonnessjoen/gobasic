@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"gobasic/codegen"
 	"gobasic/interpreter"
 	"gobasic/parser"
 	"gobasic/terminal"
@@ -17,6 +18,8 @@ func main() {
 	var source string
 	var baseDir string
 	var termMode bool
+	var generator string
+	var outputFile string
 
 	// Parse flags and collect file args
 	var files []string
@@ -24,6 +27,20 @@ func main() {
 		switch os.Args[i] {
 		case "-t", "--terminal":
 			termMode = true
+		case "-g":
+			i++
+			if i >= len(os.Args) {
+				fmt.Fprintln(os.Stderr, "error: -g requires an argument")
+				os.Exit(1)
+			}
+			generator = os.Args[i]
+		case "-o":
+			i++
+			if i >= len(os.Args) {
+				fmt.Fprintln(os.Stderr, "error: -o requires an argument")
+				os.Exit(1)
+			}
+			outputFile = os.Args[i]
 		default:
 			files = append(files, os.Args[i])
 		}
@@ -75,6 +92,28 @@ func main() {
 			fmt.Fprintln(os.Stderr)
 			os.Exit(1)
 		}()
+	}
+
+	// Code generation mode
+	if generator != "" {
+		program, errors := parser.Parse(source)
+		if len(errors) > 0 {
+			for _, e := range errors {
+				fmt.Fprintf(os.Stderr, "parse error: %s\n", e)
+			}
+			os.Exit(1)
+		}
+		switch generator {
+		case "darwin-arm64":
+			if err := codegen.GenerateDarwinARM64(program, outputFile); err != nil {
+				fmt.Fprintf(os.Stderr, "codegen error: %v\n", err)
+				os.Exit(1)
+			}
+		default:
+			fmt.Fprintf(os.Stderr, "error: unknown generator %q (available: darwin-arm64)\n", generator)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// Run loop: handles CHAIN by loading a new program and re-running
