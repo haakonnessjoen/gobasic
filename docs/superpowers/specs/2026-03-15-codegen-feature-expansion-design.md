@@ -160,7 +160,7 @@ Each is a BL-callable subroutine emitted in `runtime_arm64.go`. Argument in D0, 
 
 **EXP(x)**:
 - Range-reduce: x = n*ln(2) + r, where n = round(x/ln2), |r| < ln(2)/2.
-- Compute 2^n via bit manipulation (FMOV to int, add n to exponent field, FMOV back).
+- Compute 2^n via bit manipulation: start with 1.0 (biased exponent 1023), FMOV to int64, add n (signed) to the exponent field bits (ADD X9, X9, X10 LSL #52 where X10 = n as signed int64), FMOV back to double. Works for both positive and negative n since adding a negative n decreases the biased exponent correctly (e.g., 1023 + (-5) = 1018, giving 2^-5). Clamp n to [-1022, 1023] to avoid denormals/infinity.
 - Compute exp(r) via 7-term Taylor: `1 + r + r^2/2! + r^3/3! + r^4/4! + r^5/5! + r^6/6!`
 - Result = 2^n * exp(r).
 
@@ -270,17 +270,27 @@ type whileInfo struct {
 **ON GOTO compilation**:
 1. `compileExpr(expr)` → D0.
 2. FCVTZS → X9 (1-based index).
-3. For each target i (1..N): `CMP X9, #i; B.EQ target_i` (or emit forward patch if target not yet seen).
-4. Fall-through if out of range (MBASIC behavior: no error, execution continues).
+3. Save X9 to stack (SUB SP, SP, #16; STR X9, [SP]).
+4. For each target i (1..N):
+   - Load X9 from stack (LDR X9, [SP]).
+   - `CMP X9, #i`
+   - `B.NE .skip_i` (forward branch, patched immediately — known offset)
+   - Emit unconditional `B target_i`. If target already seen, emit `encB(offset)`. If forward, use existing `gotoPatch` mechanism (which patches unconditional `B`).
+   - `.skip_i:` (patch B.NE to here)
+5. Pop stack (ADD SP, SP, #16). Fall-through if out of range (MBASIC behavior).
+
+This avoids needing conditional-branch patches to line targets — the conditional branch is always a short skip (known offset), and the actual line jump is always an unconditional `B` compatible with the existing `gotoPatch`.
 
 **ON GOSUB compilation**:
-Same index computation and comparison chain, but wraps the entire dispatch in a single GOSUB frame:
-1. Before the comparison chain: ADR X0, return_point (placeholder, patched later); SUB SP, SP, #16; STR X0, [SP]. This pushes the shared return address once.
-2. Each matching branch emits: `CMP X9, #i; B.EQ target_i` using the existing gotoPatch mechanism for forward references.
-3. Fall-through (out of range): pop the return address (ADD SP, SP, #16) and continue without branching. This undoes the push since no GOSUB was taken.
-4. After all branches + fall-through: emit the shared return_point label. Patch the ADR from step 1 to point here (same pattern as existing compileGosub).
+Same index dispatch structure, but wraps in a single GOSUB frame:
+1. Before the dispatch chain: ADR X0, return_point (placeholder, patched later); SUB SP, SP, #16; STR X0, [SP]. This pushes the shared return address once.
+2. Save the index X9 to a second stack slot (SUB SP, SP, #16; STR X9, [SP]).
+3. For each target i (1..N): same CMP/B.NE/B pattern as ON GOTO above, but targeting GOSUB subroutine lines. The unconditional `B target_i` uses `gotoPatch` for forward references.
+4. Pop index stack slot (ADD SP, SP, #16).
+5. Fall-through (out of range): pop the return address frame (ADD SP, SP, #16) and continue. This undoes the GOSUB push since no branch was taken.
+6. After all branches + fall-through: emit the shared return_point label. Patch the ADR from step 1 to point here (same pattern as existing compileGosub).
 
-RETURN from any of the targets pops the single frame pushed in step 1.
+RETURN from any of the targets pops the single return-address frame pushed in step 1.
 
 ### 2.3 — READ / DATA / RESTORE
 
@@ -421,7 +431,7 @@ Element storage is allocated contiguously after the descriptor by bumping X21 pa
    d. Compute total elements: chain of MUL instructions (X9 = dim1 * dim2 * ... * dimN).
    e. Multiply by element size (8 or 16).
    f. Heap check for total bytes.
-   g. Store element base = current X21, bump X21 by total bytes.
+   g. Bump X21 by total bytes (element storage starts at the current X21 position, immediately after the descriptor — no pointer stored).
    h. Zero-initialize element storage (loop: store 0 for total bytes).
 
 **Array access compilation** (in `compileExpr` and `compileStringExpr`):
@@ -436,7 +446,7 @@ When ArrayAccessExpression name is in `g.arrays`:
        offset = offset * dim_size[i] + index[i]
    offset = offset * elem_size
    ```
-4. Load element base from descriptor, add offset.
+4. Compute element base as `descriptor_heap_offset + 8 + 8*ndims` (compile-time constant, since ndims is known), add runtime offset.
 5. Load value (LDR D0 for numeric, LDR X9 + LDR X10 for string).
 
 **Array assignment** (ArrayAssignStatement): same index calculation, then store instead of load.
