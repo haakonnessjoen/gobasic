@@ -959,6 +959,16 @@ func TestNative_InputRedoMultiVar(t *testing.T) {
 	}
 }
 
+func TestNative_InputRedoAfterContinuation(t *testing.T) {
+	// Type one number, get ??, type a letter → ?Redo from start, full re-prompt
+	src := "10 INPUT \"Enter two numbers\"; X, Y\n20 PRINT X + Y\n"
+	out := runNativeWithInput(t, src, "10\nabc\n10\n32\n")
+	want := "Enter two numbers? ?? ?Redo from start\nEnter two numbers? ?? 42\n"
+	if out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
 // --- addFloat64 dedup test ---
 
 func TestAddFloat64Dedup(t *testing.T) {
