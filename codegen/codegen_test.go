@@ -693,6 +693,27 @@ func TestNative_StringDollarConcat(t *testing.T) {
 	}
 }
 
+func TestNative_Spc(t *testing.T) {
+	out := runNative(t, "10 PRINT \"A\";SPC(3);\"B\"\n")
+	if out != "A   B\n" {
+		t.Errorf("got %q, want %q", out, "A   B\n")
+	}
+}
+
+func TestNative_SpcZero(t *testing.T) {
+	out := runNative(t, "10 PRINT \"A\";SPC(0);\"B\"\n")
+	if out != "AB\n" {
+		t.Errorf("got %q, want %q", out, "AB\n")
+	}
+}
+
+func TestNative_Tab(t *testing.T) {
+	out := runNative(t, "10 PRINT TAB(6);\"X\"\n")
+	if out != "     X\n" {
+		t.Errorf("got %q, want %q", out, "     X\n")
+	}
+}
+
 // --- FOR..NEXT ---
 
 func TestNative_ForNext(t *testing.T) {

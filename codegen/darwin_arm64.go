@@ -199,7 +199,7 @@ func isStringExpr(expr parser.Expression) bool {
 		}
 		return false
 	case *parser.ArrayAccessExpression:
-		return isStringVar(e.Name) // MID$, LEFT$, RIGHT$, CHR$, etc.
+		return isStringVar(e.Name) || e.Name == "SPC" || e.Name == "TAB"
 	default:
 		return false
 	}
@@ -1121,8 +1121,10 @@ func (g *basicARM64Gen) compileBuiltinString(e *parser.ArrayAccessExpression, li
 		g.compileChr(e.Indices, lineNum)
 	case "STRING$":
 		g.compileStringDollar(e.Indices, lineNum)
-	case "SPACE$":
+	case "SPACE$", "SPC":
 		g.compileSpaceDollar(e.Indices, lineNum)
+	case "TAB":
+		g.compileTab(e.Indices, lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string function %s\n", lineNum, e.Name)
 		os.Exit(1)
@@ -1334,6 +1336,40 @@ func (g *basicARM64Gen) compileSpaceDollar(args []parser.Expression, lineNum int
 	g.compileExpr(args[0], lineNum)
 	g.emit(encFcvtzs(X13, D0))       // X13 = count
 	g.emit(encMovz(0, X14, ' ', 0))  // X14 = space
+
+	g.emitHeapCheck(X13)
+	g.emit(encMovReg(1, X9, X21))
+	g.emit(encAddReg(1, X21, X21, X13))
+
+	g.emit(encMovz(1, X15, 0, 0))
+	fillLoop := g.pos()
+	g.emit(encCmpReg(1, X15, X13))
+	fillDone := g.pos()
+	g.emit(0)
+	g.emit(encStrbReg(X14, X9, X15))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encB(fillLoop - g.pos()))
+	g.code[fillDone] = encBcond(COND_GE, g.pos()-fillDone)
+
+	g.emit(encMovReg(1, X10, X13))
+}
+
+// compileTab: TAB(n) — emit spaces to reach column n (1-based).
+// Without runtime column tracking, emits n-1 spaces as an approximation.
+func (g *basicARM64Gen) compileTab(args []parser.Expression, lineNum int) {
+	if len(args) != 1 {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: TAB requires 1 argument\n", lineNum)
+		os.Exit(1)
+	}
+
+	g.compileExpr(args[0], lineNum)
+	g.emit(encFcvtzs(X13, D0))
+	// n-1 spaces (1-based column)
+	g.emit(encSubsImm(1, X13, X13, 1))
+	// Clamp to 0 if negative
+	g.emit(encMovz(1, X14, 0, 0))
+	g.emit(encCsel(1, X13, X13, X14, COND_GE))
+	g.emit(encMovz(0, X14, ' ', 0))
 
 	g.emitHeapCheck(X13)
 	g.emit(encMovReg(1, X9, X21))
