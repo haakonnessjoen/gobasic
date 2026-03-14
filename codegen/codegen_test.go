@@ -708,6 +708,34 @@ func TestNative_ForNextFractionalStep(t *testing.T) {
 	}
 }
 
+// --- GOSUB / RETURN ---
+
+func TestNative_Gosub(t *testing.T) {
+	src := "10 GOSUB 100\n20 PRINT \"after\"\n30 END\n100 PRINT \"sub\"\n110 RETURN\n"
+	out := runNative(t, src)
+	if out != "sub\nafter\n" {
+		t.Errorf("got %q, want %q", out, "sub\nafter\n")
+	}
+}
+
+func TestNative_GosubNested(t *testing.T) {
+	src := "10 GOSUB 100\n20 PRINT \"done\"\n30 END\n" +
+		"100 PRINT \"s1\"\n110 GOSUB 200\n120 PRINT \"s1b\"\n130 RETURN\n" +
+		"200 PRINT \"s2\"\n210 RETURN\n"
+	out := runNative(t, src)
+	if out != "s1\ns2\ns1b\ndone\n" {
+		t.Errorf("got %q, want %q", out, "s1\ns2\ns1b\ndone\n")
+	}
+}
+
+func TestNative_GosubInLoop(t *testing.T) {
+	src := "10 FOR I = 1 TO 3\n20 GOSUB 100\n30 NEXT I\n40 END\n100 PRINT I;\n110 RETURN\n"
+	out := runNative(t, src)
+	if out != "123" {
+		t.Errorf("got %q, want %q", out, "123")
+	}
+}
+
 // --- Combined / integration ---
 
 func TestNative_GotoLoop(t *testing.T) {

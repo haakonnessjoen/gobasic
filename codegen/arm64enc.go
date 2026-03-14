@@ -54,6 +54,13 @@ func encSvc(imm16 uint32) uint32 {
 
 // --- PC-relative addressing ---
 
+// ADR Xd, #offset (PC-relative byte offset, ±1MB range)
+func encAdr(rd int, imm21 int) uint32 {
+	immlo := uint32(imm21) & 0x3
+	immhi := (uint32(imm21) >> 2) & 0x7FFFF
+	return 0<<31 | immlo<<29 | 0x10<<24 | immhi<<5 | uint32(rd&0x1F)
+}
+
 func encAdrp(rd int, imm21 int) uint32 {
 	immlo := uint32(imm21) & 0x3
 	immhi := (uint32(imm21) >> 2) & 0x7FFFF
@@ -178,6 +185,11 @@ func encTbz(rn int, bit int, offsetInstr int) uint32 {
 // RET (return via X30)
 func encRet() uint32 {
 	return 0xD65F03C0
+}
+
+// BR Xn (branch to register)
+func encBr(rn int) uint32 {
+	return 0xD61F0000 | uint32(rn&0x1F)<<5
 }
 
 // --- Load/store pair ---

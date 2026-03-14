@@ -322,6 +322,10 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.compileInput(s, lineNum)
 	case *parser.LineInputStatement:
 		g.compileLineInput(s, lineNum)
+	case *parser.GosubStatement:
+		g.compileGosub(s, lineNum)
+	case *parser.ReturnStatement:
+		g.compileReturn(lineNum)
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.compileStatement(sub, lineNum)
@@ -555,6 +559,41 @@ func (g *basicARM64Gen) compileGoto(s *parser.GotoStatement, lineNum int) {
 	}
 	g.patches = append(g.patches, gotoPatch{g.pos(), s.Target, lineNum})
 	g.emit(0)
+}
+
+// --- GOSUB / RETURN ---
+// Uses the hardware stack to push/pop return addresses.
+// GOSUB: ADR X0, .returnPoint; push X0; B target
+// RETURN: pop X0; BR X0
+
+func (g *basicARM64Gen) compileGosub(s *parser.GosubStatement, lineNum int) {
+	// ADR X0, <return point> — the instruction after the B
+	// ADR offset = 3 instructions ahead (ADR, SUB SP, STR, B) → but we need
+	// the actual byte offset at runtime. We'll patch the ADR after emitting the B.
+	adrIdx := g.pos()
+	g.emit(0) // placeholder ADR X0, <return point>
+	g.emit(encSubImm(1, SP, SP, 16, 0))  // push frame
+	g.emit(encStrUoff64(X0, SP, 0))       // store return address
+
+	// Branch to target (same as GOTO — may be forward)
+	if target, ok := g.lineAddr[s.Target]; ok {
+		g.emit(encB(target - g.pos()))
+	} else {
+		g.patches = append(g.patches, gotoPatch{g.pos(), s.Target, lineNum})
+		g.emit(0)
+	}
+
+	// .returnPoint: this is where RETURN jumps back to.
+	// Patch the ADR to point here. ADR uses byte offset from its own PC.
+	returnPoint := g.pos()
+	adrByteOff := (returnPoint - adrIdx) * 4 // convert instruction offset to bytes
+	g.code[adrIdx] = encAdr(X0, adrByteOff)
+}
+
+func (g *basicARM64Gen) compileReturn(lineNum int) {
+	g.emit(encLdrUoff64(X0, SP, 0))      // pop return address
+	g.emit(encAddImm(1, SP, SP, 16, 0))  // restore stack
+	g.emit(encBr(X0))                      // branch to return address
 }
 
 // --- Expression compilation ---
