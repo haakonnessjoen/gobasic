@@ -3,28 +3,38 @@ package codegen
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"strings"
 
 	"gobasic/parser"
 )
 
+const defaultHeapSize = 8192 // 8KB, era-appropriate
+
 // GenerateDarwinARM64 compiles a BASIC program to a Mach-O ARM64 binary.
-// It writes to outpath if non-empty, otherwise to stdout.
-func GenerateDarwinARM64(program *parser.Program, outpath string) error {
+func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) error {
+	if heapSize <= 0 {
+		heapSize = defaultHeapSize
+	}
 	g := &basicARM64Gen{
-		code:     make([]uint32, 0, 256),
+		code:     make([]uint32, 0, 512),
 		rodata:   make([]byte, 0, 256),
 		lineAddr: make(map[int]int),
+		vars:     make(map[string]int),
+		heapSize: heapSize,
 	}
 
-	// First pass: collect string data and build line-number-to-instruction-index map.
-	// We need two passes because GOTO can reference forward lines.
-	g.collectStrings(program)
+	// First pass: collect string/float constants and variable names.
+	g.collectConstants(program)
 
 	// Second pass: generate code.
-	// Prologue: ADRP + ADD to load rodata base into X19 (patched later).
-	g.emit(0) // placeholder ADRP x19
-	g.emit(0) // placeholder ADD x19
+	// Prologue: ADRP+ADD for rodata (X19), ADRP+ADD for heap (X20), ADD for string area (X21)
+	g.emit(0) // [0] placeholder ADRP X19
+	g.emit(0) // [1] placeholder ADD  X19
+	g.emit(0) // [2] placeholder ADRP X20
+	g.emit(0) // [3] placeholder ADD  X20
+	g.emit(0) // [4] placeholder ADD  X21, X20, #nextVar (string alloc bump pointer)
 
 	for _, line := range program.Lines {
 		g.lineAddr[line.Number] = g.pos()
@@ -36,6 +46,10 @@ func GenerateDarwinARM64(program *parser.Program, outpath string) error {
 	g.emit(encMovz(0, X16, 1, 0)) // mov w16, #1 (exit)
 	g.emit(encSvc(0x80))           // svc #0x80
 
+	// Emit the printnum subroutine (used by PRINT of numeric expressions)
+	g.printnumAddr = g.pos()
+	g.emitPrintnumSubroutine()
+
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
 		target, ok := g.lineAddr[patch.targetLine]
@@ -46,18 +60,17 @@ func GenerateDarwinARM64(program *parser.Program, outpath string) error {
 		g.code[patch.instrIdx] = encB(offset)
 	}
 
-	// Build and write the Mach-O binary
 	return g.writeMachO(outpath)
 }
 
 type gotoPatch struct {
-	instrIdx   int // index in code[] of the B instruction
-	targetLine int // BASIC line number to jump to
-	sourceLine int // for error messages
+	instrIdx   int
+	targetLine int
+	sourceLine int
 }
 
 type stringRef struct {
-	offset int // offset into rodata
+	offset int
 	length int
 }
 
@@ -65,8 +78,15 @@ type basicARM64Gen struct {
 	code     []uint32
 	rodata   []byte
 	strings  map[string]stringRef // dedup string literals
-	lineAddr map[int]int          // BASIC line number -> instruction index
-	patches  []gotoPatch          // GOTOs to patch after codegen
+	floats   map[uint64]int       // float64 bit pattern → rodata offset
+	lineAddr map[int]int          // BASIC line number → instruction index
+	patches  []gotoPatch
+	vars     map[string]int // variable name → byte offset in heap
+	nextVar  int            // next available byte offset for variables
+	heapSize int            // total heap size in bytes
+
+	printnumAddr int   // instruction index of printnum subroutine
+	printCalls   []int // instruction indices of BL printnum placeholders
 }
 
 func (g *basicARM64Gen) emit(instr uint32) {
@@ -77,7 +97,8 @@ func (g *basicARM64Gen) pos() int {
 	return len(g.code)
 }
 
-// addString adds a string to the rodata section, deduplicating.
+// --- Constant collection ---
+
 func (g *basicARM64Gen) addString(s string) stringRef {
 	if ref, ok := g.strings[s]; ok {
 		return ref
@@ -88,46 +109,143 @@ func (g *basicARM64Gen) addString(s string) stringRef {
 	return ref
 }
 
-// collectStrings walks the AST to pre-register all string literals.
-func (g *basicARM64Gen) collectStrings(program *parser.Program) {
-	g.strings = make(map[string]stringRef)
-	// Always add a newline string for PRINT
-	g.addString("\n")
-	for _, line := range program.Lines {
-		g.collectStatementStrings(line.Statement)
+// addFloat64 stores a float64 constant in rodata (8-byte aligned) and returns its offset.
+func (g *basicARM64Gen) addFloat64(val float64) int {
+	bits := math.Float64bits(val)
+	if off, ok := g.floats[bits]; ok {
+		return off
+	}
+	// Align to 8 bytes
+	for len(g.rodata)%8 != 0 {
+		g.rodata = append(g.rodata, 0)
+	}
+	off := len(g.rodata)
+	b := make([]byte, 8)
+	b[0] = byte(bits)
+	b[1] = byte(bits >> 8)
+	b[2] = byte(bits >> 16)
+	b[3] = byte(bits >> 24)
+	b[4] = byte(bits >> 32)
+	b[5] = byte(bits >> 40)
+	b[6] = byte(bits >> 48)
+	b[7] = byte(bits >> 56)
+	g.rodata = append(g.rodata, b...)
+	g.floats[bits] = off
+	return off
+}
+
+func (g *basicARM64Gen) allocVar(name string) int {
+	if off, ok := g.vars[name]; ok {
+		return off
+	}
+	off := g.nextVar
+	g.vars[name] = off
+	if isStringVar(name) {
+		g.nextVar += 16 // ptr (8) + len (8)
+	} else {
+		g.nextVar += 8 // float64
+	}
+	return off
+}
+
+func isStringVar(name string) bool {
+	return strings.HasSuffix(name, "$")
+}
+
+// isStringExpr returns true if the expression produces a string value at compile time.
+func isStringExpr(expr parser.Expression) bool {
+	switch e := expr.(type) {
+	case *parser.StringLiteral:
+		return true
+	case *parser.VariableExpression:
+		return isStringVar(e.Name)
+	case *parser.BinaryExpression:
+		if e.Operator == "+" {
+			return isStringExpr(e.Left) || isStringExpr(e.Right)
+		}
+		return false
+	default:
+		return false
 	}
 }
 
-func (g *basicARM64Gen) collectStatementStrings(stmt parser.Statement) {
+func (g *basicARM64Gen) collectConstants(program *parser.Program) {
+	g.strings = make(map[string]stringRef)
+	g.floats = make(map[uint64]int)
+	g.addString("\n")
+	g.addString("\t")
+	for _, line := range program.Lines {
+		g.collectFromStatement(line.Statement)
+	}
+}
+
+func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 	switch s := stmt.(type) {
 	case *parser.PrintStatement:
 		for _, item := range s.Items {
-			if sl, ok := item.Expr.(*parser.StringLiteral); ok {
-				g.addString(sl.Value)
+			if item.Expr != nil {
+				g.collectFromExpr(item.Expr)
 			}
+		}
+	case *parser.LetStatement:
+		g.allocVar(s.Variable)
+		g.collectFromExpr(s.Value)
+	case *parser.IfStatement:
+		g.collectFromExpr(s.Condition)
+		g.collectFromStatement(s.Consequent)
+		if s.Alternative != nil {
+			g.collectFromStatement(s.Alternative)
+		}
+	case *parser.ForStatement:
+		g.allocVar(s.Variable)
+		g.collectFromExpr(s.Start)
+		g.collectFromExpr(s.End)
+		if s.Step != nil {
+			g.collectFromExpr(s.Step)
 		}
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
-			g.collectStatementStrings(sub)
+			g.collectFromStatement(sub)
 		}
 	}
 }
 
-// compileStatement generates ARM64 code for a single BASIC statement.
+func (g *basicARM64Gen) collectFromExpr(expr parser.Expression) {
+	switch e := expr.(type) {
+	case *parser.NumberLiteral:
+		g.addFloat64(e.Value)
+	case *parser.StringLiteral:
+		g.addString(e.Value)
+	case *parser.VariableExpression:
+		g.allocVar(e.Name)
+	case *parser.BinaryExpression:
+		g.collectFromExpr(e.Left)
+		g.collectFromExpr(e.Right)
+	case *parser.UnaryExpression:
+		g.collectFromExpr(e.Operand)
+	}
+}
+
+// --- Statement compilation ---
+
 func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 	switch s := stmt.(type) {
 	case *parser.PrintStatement:
 		g.compilePrint(s, lineNum)
 	case *parser.GotoStatement:
 		g.compileGoto(s, lineNum)
+	case *parser.LetStatement:
+		g.compileLet(s, lineNum)
+	case *parser.IfStatement:
+		g.compileIf(s, lineNum)
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.compileStatement(sub, lineNum)
 		}
 	case *parser.EndStatement:
-		g.emit(encMovz(0, X0, 0, 0))  // mov w0, #0
-		g.emit(encMovz(0, X16, 1, 0)) // mov w16, #1 (exit)
-		g.emit(encSvc(0x80))           // svc #0x80
+		g.emit(encMovz(0, X0, 0, 0))
+		g.emit(encMovz(0, X16, 1, 0))
+		g.emit(encSvc(0x80))
 	case *parser.RemStatement:
 		// no-op
 	case *parser.StopStatement:
@@ -140,27 +258,78 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 	}
 }
 
-// compilePrint generates write() syscalls for each PRINT item.
+// --- LET ---
+
+func (g *basicARM64Gen) compileLet(s *parser.LetStatement, lineNum int) {
+	off := g.vars[s.Variable]
+	if isStringVar(s.Variable) {
+		g.compileStringExpr(s.Value, lineNum) // result in X9=ptr, X10=len
+		g.emit(encStrUoff64(X9, X20, uint32(off)))
+		g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+	} else {
+		g.compileExpr(s.Value, lineNum) // result in D0
+		g.emit(encStrFpUoff(D0, X20, uint32(off)))
+	}
+}
+
+// --- IF..THEN..ELSE ---
+
+func (g *basicARM64Gen) compileIf(s *parser.IfStatement, lineNum int) {
+	g.compileExpr(s.Condition, lineNum)
+	// D0 holds condition result (0.0 = false, nonzero = true)
+	g.emit(encFcmpZero(D0))
+
+	if s.Alternative != nil {
+		// B.EQ else_block
+		elseJump := g.pos()
+		g.emit(0) // placeholder
+		g.compileStatement(s.Consequent, lineNum)
+		// B end (skip else)
+		endJump := g.pos()
+		g.emit(0) // placeholder
+		// else_block:
+		elseAddr := g.pos()
+		g.code[elseJump] = encBcond(COND_EQ, elseAddr-elseJump)
+		g.compileStatement(s.Alternative, lineNum)
+		// end:
+		endAddr := g.pos()
+		g.code[endJump] = encB(endAddr - endJump)
+	} else {
+		// B.EQ end
+		endJump := g.pos()
+		g.emit(0) // placeholder
+		g.compileStatement(s.Consequent, lineNum)
+		endAddr := g.pos()
+		g.code[endJump] = encBcond(COND_EQ, endAddr-endJump)
+	}
+}
+
+// --- PRINT ---
+
 func (g *basicARM64Gen) compilePrint(s *parser.PrintStatement, lineNum int) {
 	trailingNewline := true
 	for _, item := range s.Items {
 		if item.Expr != nil {
-			switch e := item.Expr.(type) {
-			case *parser.StringLiteral:
-				g.emitWriteString(e.Value)
-			default:
-				fmt.Fprintf(os.Stderr, "codegen: line %d: PRINT of non-string expression not yet supported\n", lineNum)
-				os.Exit(1)
+			if sl, ok := item.Expr.(*parser.StringLiteral); ok {
+				// Fast path: string literal directly from rodata
+				g.emitWriteString(sl.Value)
+			} else if isStringExpr(item.Expr) {
+				// String expression: evaluate to (X9, X10), write syscall
+				g.compileStringExpr(item.Expr, lineNum)
+				g.emitWriteStringRegs()
+			} else {
+				// Numeric expression: evaluate to D0, call printnum subroutine
+				g.compileExpr(item.Expr, lineNum)
+				g.emit(0) // BL printnum placeholder
+				g.printCalls = append(g.printCalls, g.pos()-1)
 			}
 		}
 		if item.Separator == ";" {
 			trailingNewline = false
 		} else if item.Separator == "," {
-			// Zone separator — for now just emit a tab
 			g.emitWriteString("\t")
 			trailingNewline = false
 		} else {
-			// End of list or empty separator
 			trailingNewline = true
 		}
 	}
@@ -169,66 +338,580 @@ func (g *basicARM64Gen) compilePrint(s *parser.PrintStatement, lineNum int) {
 	}
 }
 
-// emitWriteString emits a write(1, ptr, len) syscall for a string in rodata.
-// X19 holds the base address of rodata.
+// emitWriteStringRegs emits write(1, X9, X10) for a string in registers.
+func (g *basicARM64Gen) emitWriteStringRegs() {
+	g.emit(encMovz(0, X0, 1, 0))    // stdout
+	g.emit(encMovReg(1, X1, X9))     // buf ptr
+	g.emit(encMovReg(1, X2, X10))    // len
+	g.emit(encMovz(0, X16, 4, 0))    // write
+	g.emit(encSvc(0x80))
+}
+
 func (g *basicARM64Gen) emitWriteString(s string) {
 	ref := g.strings[s]
-	g.emit(encMovz(0, X0, 1, 0)) // mov w0, #1 (stdout)
-	// X1 = X19 + ref.offset
+	g.emit(encMovz(0, X0, 1, 0)) // stdout
 	if ref.offset == 0 {
 		g.emit(encMovReg(1, X1, X19))
 	} else if ref.offset <= 0xFFF {
 		g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
 	} else {
-		// Load offset into X1, then add X19
 		emitMovImm(&g.code, 1, X1, uint64(ref.offset))
 		g.emit(encAddReg(1, X1, X19, X1))
 	}
-	emitMovImm(&g.code, 0, X2, uint64(ref.length)) // mov w2, #len
-	g.emit(encMovz(0, X16, 4, 0))                   // mov w16, #4 (write)
-	g.emit(encSvc(0x80))                             // svc #0x80
+	emitMovImm(&g.code, 0, X2, uint64(ref.length))
+	g.emit(encMovz(0, X16, 4, 0))
+	g.emit(encSvc(0x80))
 }
 
-// encAddReg: ADD Rd, Rn, Rm (64-bit)
-func encAddReg(sf, rd, rn, rm int) uint32 {
-	return uint32(sf)<<31 | 0b0001011000<<21 | uint32(rm&0x1F)<<16 |
-		uint32(rn&0x1F)<<5 | uint32(rd&0x1F)
-}
+// --- GOTO ---
 
 func (g *basicARM64Gen) compileGoto(s *parser.GotoStatement, lineNum int) {
-	// If target is already compiled (backward jump), emit directly.
 	if target, ok := g.lineAddr[s.Target]; ok {
-		offset := target - g.pos()
-		g.emit(encB(offset))
+		g.emit(encB(target - g.pos()))
 		return
 	}
-	// Forward jump — emit placeholder and patch later.
-	g.patches = append(g.patches, gotoPatch{
-		instrIdx:   g.pos(),
-		targetLine: s.Target,
-		sourceLine: lineNum,
-	})
-	g.emit(0) // placeholder
+	g.patches = append(g.patches, gotoPatch{g.pos(), s.Target, lineNum})
+	g.emit(0)
 }
+
+// --- Expression compilation ---
+// Result is always in D0 (float64).
+// Uses D1 as second operand for binary ops.
+// Saves intermediate results to the FP stack via STP/LDP.
+
+func (g *basicARM64Gen) compileExpr(expr parser.Expression, lineNum int) {
+	switch e := expr.(type) {
+	case *parser.NumberLiteral:
+		if e.Value == 0.0 {
+			// FMOV D0, XZR (zero)
+			g.emit(encFmovFromGen(D0, XZR))
+		} else {
+			off := g.floats[math.Float64bits(e.Value)]
+			// LDR D0, [X19, #off]
+			g.emit(encLdrFpUoff(D0, X19, uint32(off)))
+		}
+
+	case *parser.StringLiteral:
+		fmt.Fprintf(os.Stderr, "codegen: line %d: string expression in numeric context\n", lineNum)
+		os.Exit(1)
+
+	case *parser.VariableExpression:
+		off := g.vars[e.Name]
+		// LDR D0, [X20, #off]
+		g.emit(encLdrFpUoff(D0, X20, uint32(off)))
+
+	case *parser.UnaryExpression:
+		g.compileExpr(e.Operand, lineNum)
+		switch e.Operator {
+		case "-":
+			g.emit(encFneg(D0, D0))
+		case "NOT":
+			// BASIC NOT: 0 → -1 (true), nonzero → 0 (false)
+			g.emit(encFcmpZero(D0))
+			g.emit(encFmovFromGen(D0, XZR))                        // D0 = 0.0
+			notTrueOff := g.addFloat64(-1.0)
+			g.emit(encLdrFpUoff(D1, X19, uint32(notTrueOff)))      // D1 = -1.0
+			g.emit(encFcsel(D0, D1, D0, COND_EQ))                  // D0 = was_zero ? -1 : 0
+		default:
+			fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported unary operator %q\n", lineNum, e.Operator)
+			os.Exit(1)
+		}
+
+	case *parser.BinaryExpression:
+		g.compileBinaryExpr(e, lineNum)
+
+	default:
+		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported expression type %T\n", lineNum, expr)
+		os.Exit(1)
+	}
+}
+
+func isComparisonOp(op string) bool {
+	return op == "=" || op == "<>" || op == "<" || op == ">" || op == "<=" || op == ">="
+}
+
+func (g *basicARM64Gen) compileBinaryExpr(e *parser.BinaryExpression, lineNum int) {
+	// String comparison: both sides are string expressions
+	if isComparisonOp(e.Operator) && isStringExpr(e.Left) && isStringExpr(e.Right) {
+		g.compileStringCompare(e, lineNum)
+		return
+	}
+
+	// Compile left side → D0, save to stack, compile right → D0, pop left → D1
+	g.compileExpr(e.Left, lineNum)
+
+	// For short-circuit AND/OR, handle specially
+	switch e.Operator {
+	case "AND":
+		g.emit(encFcmpZero(D0))
+		skipIdx := g.pos()
+		g.emit(0) // placeholder B.EQ skip (short-circuit: left is false → result 0)
+		g.compileExpr(e.Right, lineNum)
+		// Convert right to boolean: nonzero → -1, zero → 0
+		g.emit(encFcmpZero(D0))
+		g.emit(encFmovFromGen(D0, XZR))
+		trueOff := g.addFloat64(-1.0)
+		g.emit(encLdrFpUoff(D1, X19, uint32(trueOff)))
+		g.emit(encFcsel(D0, D1, D0, COND_NE))
+		endIdx := g.pos()
+		g.emit(0) // B end
+		// skip: D0 = 0.0 (already from left being zero)
+		skipAddr := g.pos()
+		g.emit(encFmovFromGen(D0, XZR))
+		endAddr := g.pos()
+		g.code[skipIdx] = encBcond(COND_EQ, skipAddr-skipIdx)
+		g.code[endIdx] = encB(endAddr - endIdx)
+		return
+
+	case "OR":
+		g.emit(encFcmpZero(D0))
+		skipIdx := g.pos()
+		g.emit(0) // placeholder B.NE skip (short-circuit: left is true → result -1)
+		g.compileExpr(e.Right, lineNum)
+		// Convert right to boolean
+		g.emit(encFcmpZero(D0))
+		g.emit(encFmovFromGen(D0, XZR))
+		trueOff := g.addFloat64(-1.0)
+		g.emit(encLdrFpUoff(D1, X19, uint32(trueOff)))
+		g.emit(encFcsel(D0, D1, D0, COND_NE))
+		endIdx := g.pos()
+		g.emit(0) // B end
+		// skip: D0 = -1.0 (true)
+		skipAddr := g.pos()
+		trueOff2 := g.addFloat64(-1.0)
+		g.emit(encLdrFpUoff(D0, X19, uint32(trueOff2)))
+		endAddr := g.pos()
+		g.code[skipIdx] = encBcond(COND_NE, skipAddr-skipIdx)
+		g.code[endIdx] = encB(endAddr - endIdx)
+		return
+	}
+
+	// Save D0 to stack, evaluate right side
+	g.emit(encSubImm(1, SP, SP, 16, 0))     // SUB SP, SP, #16
+	g.emit(encStrFpUoff(D0, SP, 0))          // STR D0, [SP]
+	g.compileExpr(e.Right, lineNum)
+	g.emit(encLdrFpUoff(D1, SP, 0))          // LDR D1, [SP] (left operand)
+	g.emit(encAddImm(1, SP, SP, 16, 0))      // ADD SP, SP, #16
+	// Now D1 = left, D0 = right
+
+	switch e.Operator {
+	case "+":
+		g.emit(encFadd(D0, D1, D0))
+	case "-":
+		g.emit(encFsub(D0, D1, D0))
+	case "*":
+		g.emit(encFmul(D0, D1, D0))
+	case "/":
+		g.emit(encFdiv(D0, D1, D0))
+	case "\\":
+		// Integer division: INT(left) \ INT(right)
+		g.emit(encFcvtzs(X9, D1))
+		g.emit(encFcvtzs(X10, D0))
+		g.emit(encUdiv(1, X9, X9, X10))
+		g.emit(encScvtf(D0, X9))
+	case "MOD":
+		g.emit(encFcvtzs(X9, D1))
+		g.emit(encFcvtzs(X10, D0))
+		g.emit(encUdiv(1, X11, X9, X10))
+		g.emit(encMsub(1, X9, X11, X10, X9)) // X9 = X9 - X11*X10
+		g.emit(encScvtf(D0, X9))
+	case "^":
+		// Power — not trivial in pure ARM64 without libm. Use repeated multiply for integer exponents.
+		// For now, unsupported.
+		fmt.Fprintf(os.Stderr, "codegen: line %d: ^ operator not yet supported\n", lineNum)
+		os.Exit(1)
+
+	// Comparison operators: result is -1.0 (true) or 0.0 (false)
+	case "=":
+		g.emitCompare(COND_EQ)
+	case "<>":
+		g.emitCompare(COND_NE)
+	case "<":
+		g.emitCompare(COND_MI)
+	case ">":
+		g.emitCompare(COND_GT)
+	case "<=":
+		g.emitCompare(COND_LS)
+	case ">=":
+		g.emitCompare(COND_GE)
+
+	default:
+		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported operator %q\n", lineNum, e.Operator)
+		os.Exit(1)
+	}
+}
+
+// emitCompare emits FCMP D1, D0 then produces -1.0 (true) or 0.0 (false) in D0.
+func (g *basicARM64Gen) emitCompare(cond int) {
+	g.emit(encFcmp(D1, D0))
+	trueOff := g.addFloat64(-1.0)
+	g.emit(encFmovFromGen(D0, XZR))                   // D0 = 0.0 (false)
+	g.emit(encLdrFpUoff(D1, X19, uint32(trueOff)))    // D1 = -1.0 (true)
+	g.emit(encFcsel(D0, D1, D0, cond))                // D0 = cond ? -1.0 : 0.0
+}
+
+// --- String expression compilation ---
+// Result is always in X9 (pointer) and X10 (length).
+
+func (g *basicARM64Gen) compileStringExpr(expr parser.Expression, lineNum int) {
+	switch e := expr.(type) {
+	case *parser.StringLiteral:
+		ref := g.strings[e.Value]
+		// X9 = X19 + ref.offset (pointer into rodata)
+		if ref.offset == 0 {
+			g.emit(encMovReg(1, X9, X19))
+		} else if ref.offset <= 0xFFF {
+			g.emit(encAddImm(1, X9, X19, uint32(ref.offset), 0))
+		} else {
+			emitMovImm(&g.code, 1, X9, uint64(ref.offset))
+			g.emit(encAddReg(1, X9, X19, X9))
+		}
+		emitMovImm(&g.code, 1, X10, uint64(ref.length))
+
+	case *parser.VariableExpression:
+		off := g.vars[e.Name]
+		g.emit(encLdrUoff64(X9, X20, uint32(off)))   // ptr
+		g.emit(encLdrUoff64(X10, X20, uint32(off+8))) // len
+
+	case *parser.BinaryExpression:
+		if e.Operator == "+" {
+			g.compileStringConcat(e, lineNum)
+		} else {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string operator %q\n", lineNum, e.Operator)
+			os.Exit(1)
+		}
+
+	default:
+		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string expression type %T\n", lineNum, expr)
+		os.Exit(1)
+	}
+}
+
+// compileStringConcat: A$ + B$ — allocates in string area, copies both.
+func (g *basicARM64Gen) compileStringConcat(e *parser.BinaryExpression, lineNum int) {
+	// Evaluate left → (X9, X10)
+	g.compileStringExpr(e.Left, lineNum)
+	// Save left to stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+	g.emit(encStrUoff64(X10, SP, 8))
+	// Evaluate right → (X9, X10)
+	g.compileStringExpr(e.Right, lineNum)
+	// Pop left → (X11, X12)
+	g.emit(encLdrUoff64(X11, SP, 0))
+	g.emit(encLdrUoff64(X12, SP, 8))
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+
+	// Save right to (X3, X2) so X9/X10 are free for result
+	g.emit(encMovReg(1, X3, X9))
+	g.emit(encMovReg(1, X2, X10))
+
+	// Allocate total_len bytes from string area
+	// X14 = total length, X13 = allocation base
+	g.emit(encAddReg(1, X14, X12, X2)) // X14 = left_len + right_len
+	g.emit(encMovReg(1, X13, X21))     // X13 = current alloc pointer
+	g.emit(encAddReg(1, X21, X21, X14)) // bump allocator
+
+	// Copy left: X12 bytes from X11 to X13
+	g.emit(encMovz(1, X15, 0, 0)) // X15 = index
+	copy1Loop := g.pos()
+	g.emit(encCmpReg(1, X15, X12))
+	copy1Done := g.pos()
+	g.emit(0) // placeholder B.GE
+	g.emit(encLdrbReg(X0, X11, X15))
+	g.emit(encStrbReg(X0, X13, X15))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encB(copy1Loop - g.pos()))
+	g.code[copy1Done] = encBcond(COND_GE, g.pos()-copy1Done)
+
+	// Copy right: X2 bytes from X3 to X13+X12
+	g.emit(encAddReg(1, X1, X13, X12)) // X1 = dest for right part
+	g.emit(encMovz(1, X15, 0, 0))
+	copy2Loop := g.pos()
+	g.emit(encCmpReg(1, X15, X2))
+	copy2Done := g.pos()
+	g.emit(0) // placeholder B.GE
+	g.emit(encLdrbReg(X0, X3, X15))
+	g.emit(encStrbReg(X0, X1, X15))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encB(copy2Loop - g.pos()))
+	g.code[copy2Done] = encBcond(COND_GE, g.pos()-copy2Done)
+
+	// Result: X9 = alloc base, X10 = total length
+	g.emit(encMovReg(1, X9, X13))
+	g.emit(encMovReg(1, X10, X14))
+}
+
+// compileStringCompare: string = or <> comparison, result in D0 (-1.0 or 0.0).
+func (g *basicARM64Gen) compileStringCompare(e *parser.BinaryExpression, lineNum int) {
+	// Evaluate left string → (X9, X10)
+	g.compileStringExpr(e.Left, lineNum)
+	// Save to stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+	g.emit(encStrUoff64(X10, SP, 8))
+	// Evaluate right string → (X9, X10)
+	g.compileStringExpr(e.Right, lineNum)
+	// Pop left → (X11, X12)
+	g.emit(encLdrUoff64(X11, SP, 0))
+	g.emit(encLdrUoff64(X12, SP, 8))
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+	// Now X11=left_ptr, X12=left_len, X9=right_ptr, X10=right_len
+
+	trueOff := g.addFloat64(-1.0)
+
+	switch e.Operator {
+	case "=":
+		// Compare lengths first
+		g.emit(encCmpReg(1, X12, X10))
+		notEqualBranch := g.pos()
+		g.emit(0) // B.NE .not_equal
+
+		// Compare bytes
+		g.emit(encMovz(1, X14, 0, 0)) // index
+		cmpLoop := g.pos()
+		g.emit(encCmpReg(1, X14, X10))
+		equalBranch := g.pos()
+		g.emit(0) // B.GE .equal (all bytes matched)
+		g.emit(encLdrbReg(X15, X11, X14))
+		g.emit(encLdrbReg(X13, X9, X14))
+		g.emit(encCmpReg(0, X15, X13))
+		byteMismatch := g.pos()
+		g.emit(0) // B.NE .not_equal
+		g.emit(encAddImm(1, X14, X14, 1, 0))
+		g.emit(encB(cmpLoop - g.pos()))
+
+		// .equal: D0 = -1.0
+		equalAddr := g.pos()
+		g.code[equalBranch] = encBcond(COND_GE, equalAddr-equalBranch)
+		g.emit(encLdrFpUoff(D0, X19, uint32(trueOff)))
+		endBranch := g.pos()
+		g.emit(0) // B .end
+
+		// .not_equal: D0 = 0.0
+		notEqualAddr := g.pos()
+		g.code[notEqualBranch] = encBcond(COND_NE, notEqualAddr-notEqualBranch)
+		g.code[byteMismatch] = encBcond(COND_NE, notEqualAddr-byteMismatch)
+		g.emit(encFmovFromGen(D0, XZR))
+
+		// .end:
+		g.code[endBranch] = encB(g.pos() - endBranch)
+
+	case "<>":
+		// Same as "=" but inverted result
+		g.emit(encCmpReg(1, X12, X10))
+		notEqualBranch := g.pos()
+		g.emit(0)
+
+		g.emit(encMovz(1, X14, 0, 0))
+		cmpLoop := g.pos()
+		g.emit(encCmpReg(1, X14, X10))
+		equalBranch := g.pos()
+		g.emit(0)
+		g.emit(encLdrbReg(X15, X11, X14))
+		g.emit(encLdrbReg(X13, X9, X14))
+		g.emit(encCmpReg(0, X15, X13))
+		byteMismatch := g.pos()
+		g.emit(0)
+		g.emit(encAddImm(1, X14, X14, 1, 0))
+		g.emit(encB(cmpLoop - g.pos()))
+
+		// .equal: D0 = 0.0 (strings are equal, so <> is false)
+		equalAddr := g.pos()
+		g.code[equalBranch] = encBcond(COND_GE, equalAddr-equalBranch)
+		g.emit(encFmovFromGen(D0, XZR))
+		endBranch := g.pos()
+		g.emit(0)
+
+		// .not_equal: D0 = -1.0 (strings differ, so <> is true)
+		notEqualAddr := g.pos()
+		g.code[notEqualBranch] = encBcond(COND_NE, notEqualAddr-notEqualBranch)
+		g.code[byteMismatch] = encBcond(COND_NE, notEqualAddr-byteMismatch)
+		g.emit(encLdrFpUoff(D0, X19, uint32(trueOff)))
+
+		g.code[endBranch] = encB(g.pos() - endBranch)
+
+	default:
+		// <, >, <=, >= — lexicographic comparison (not yet implemented)
+		fmt.Fprintf(os.Stderr, "codegen: line %d: string comparison %q not yet supported (only = and <>)\n", lineNum, e.Operator)
+		os.Exit(1)
+	}
+}
+
+// --- Printnum subroutine ---
+// Called via BL. Input: D0 = value to print. Clobbers X0-X15, D0-D4.
+// Prints the float64 value to stdout as a decimal string.
+
+func (g *basicARM64Gen) emitPrintnumSubroutine() {
+	// STP X29, X30, [SP, #-96]!
+	g.emit(encStpPre64(X29, X30, SP, -96))
+	// MOV X29, SP (ADD X29, SP, #0 — can't use ORR for SP)
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+	// X15 = SP + 16 (output buffer pointer, advances forward)
+	g.emit(encAddImm(1, X15, SP, 16, 0))
+
+	// Handle sign: FMOV X9, D0; TBZ X9, #63, .nonneg
+	g.emit(encFmovToGen(X9, D0))
+	nonnegBranch := g.pos()
+	g.emit(0) // placeholder TBZ
+	// Negative: negate, write '-'
+	g.emit(encFneg(D0, D0))
+	g.emit(encMovz(0, X13, '-', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	// .nonneg:
+	g.code[nonnegBranch] = encTbz(X9, 63, g.pos()-nonnegBranch)
+
+	// Split integer and fractional parts
+	// FCVTZS X9, D0 — integer part
+	g.emit(encFcvtzs(X9, D0))
+	// SCVTF D1, X9 — convert back
+	g.emit(encScvtf(D1, X9))
+	// FSUB D2, D0, D1 — fractional part
+	g.emit(encFsub(D2, D0, D1))
+
+	// Format integer part reversed into scratch buffer at [SP+64..SP+83]
+	// X10 = SP+64 (scratch), X11 = digit count, X12 = 10
+	g.emit(encAddImm(1, X10, SP, 64, 0))
+	g.emit(encMovz(1, X11, 0, 0))
+	g.emit(encMovz(1, X12, 10, 0))
+
+	// CBZ X9, .zero
+	zeroBranch := g.pos()
+	g.emit(0) // placeholder
+
+	// .intloop:
+	intloopAddr := g.pos()
+	// CBZ X9, .copyint
+	copyintBranch := g.pos()
+	g.emit(0) // placeholder
+	// UDIV X13, X9, X12
+	g.emit(encUdiv(1, X13, X9, X12))
+	// MSUB X14, X13, X12, X9 (remainder)
+	g.emit(encMsub(1, X14, X13, X12, X9))
+	// ADD W14, W14, #'0'
+	g.emit(encAddImm(0, X14, X14, '0', 0))
+	// Store digit at [X10+X11]: use X0 as temp address
+	g.emit(encAddReg(1, X0, X10, X11))
+	g.emit(encStrb(X14, X0, 0))
+	// X11++
+	g.emit(encAddImm(1, X11, X11, 1, 0))
+	// X9 = X13 (quotient)
+	g.emit(encMovReg(1, X9, X13))
+	// B .intloop
+	g.emit(encB(intloopAddr - g.pos()))
+
+	// .zero: store '0', count = 1
+	zeroAddr := g.pos()
+	g.code[zeroBranch] = encCbz(1, X9, zeroAddr-zeroBranch)
+	g.emit(encMovz(0, X14, '0', 0))
+	g.emit(encStrb(X14, X10, 0))
+	g.emit(encMovz(1, X11, 1, 0))
+
+	// .copyint: reverse digits from scratch [X10..X10+X11-1] into output [X15..]
+	copyintAddr := g.pos()
+	g.code[copyintBranch] = encCbz(1, X9, copyintAddr-copyintBranch)
+	// X13 = X11 - 1 (index from end of reversed digits)
+	g.emit(encSubImm(1, X13, X11, 1, 0))
+	// .revloop:
+	revloopAddr := g.pos()
+	// Load digit from [X10+X13]
+	g.emit(encAddReg(1, X0, X10, X13))
+	g.emit(encLdrb(X14, X0, 0))
+	// Store to [X15]
+	g.emit(encStrb(X14, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	// SUBS X13, X13, #1
+	g.emit(encSubsImm(1, X13, X13, 1))
+	// B.GE .revloop
+	g.emit(encBcond(COND_GE, revloopAddr-g.pos()))
+
+	// Check fractional part: FCMP D2, #0.0; B.EQ .write
+	g.emit(encFcmpZero(D2))
+	writeBranch := g.pos()
+	g.emit(0) // placeholder B.EQ
+
+	// Add decimal point
+	g.emit(encMovz(0, X13, '.', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+
+	// Save frac start position for trailing zero trimming
+	g.emit(encMovReg(1, X3, X15)) // X3 = frac digit start
+
+	// Up to 9 fractional digits
+	g.emit(encMovz(1, X11, 9, 0))
+
+	// .fracloop:
+	fracloopAddr := g.pos()
+	fracExitBranch := g.pos()
+	g.emit(0) // placeholder CBZ X11
+
+	// D2 *= 10: MOV X13, #10; SCVTF D3, X13; FMUL D2, D2, D3
+	g.emit(encMovz(1, X13, 10, 0))
+	g.emit(encScvtf(D3, X13))
+	g.emit(encFmul(D2, D2, D3))
+	// digit = FCVTZS X13, D2
+	g.emit(encFcvtzs(X13, D2))
+	// D2 -= digit: SCVTF D4, X13; FSUB D2, D2, D4
+	g.emit(encScvtf(D4, X13))
+	g.emit(encFsub(D2, D2, D4))
+	// Store ASCII digit
+	g.emit(encAddImm(0, X13, X13, '0', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	// X11--
+	g.emit(encSubImm(1, X11, X11, 1, 0))
+	// B .fracloop
+	g.emit(encB(fracloopAddr - g.pos()))
+
+	// .fracexit:
+	fracExitAddr := g.pos()
+	g.code[fracExitBranch] = encCbz(1, X11, fracExitAddr-fracExitBranch)
+
+	// Trim trailing zeros: back up X15 while [X15-1] == '0'
+	trimloopAddr := g.pos()
+	g.emit(encSubImm(1, X15, X15, 1, 0))
+	g.emit(encLdrb(X13, X15, 0))
+	g.emit(encCmpImm(0, X13, '0'))
+	g.emit(encBcond(COND_EQ, trimloopAddr-g.pos()))
+	// If we hit '.', also remove it
+	g.emit(encCmpImm(0, X13, '.'))
+	trimDotBranch := g.pos()
+	g.emit(0) // placeholder B.EQ .write
+	// Keep the last non-'0' char
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+
+	// .write:
+	writeAddr := g.pos()
+	g.code[writeBranch] = encBcond(COND_EQ, writeAddr-writeBranch)
+	g.code[trimDotBranch] = encBcond(COND_EQ, writeAddr-trimDotBranch)
+
+	// write(1, buf, len)
+	g.emit(encAddImm(1, X1, SP, 16, 0))     // X1 = buffer start
+	g.emit(encSubReg(1, X2, X15, X1))        // X2 = length
+	g.emit(encMovz(0, X0, 1, 0))             // stdout
+	g.emit(encMovz(0, X16, 4, 0))            // write
+	g.emit(encSvc(0x80))
+
+	// Epilogue
+	g.emit(encLdpPost64(X29, X30, SP, 96))
+	g.emit(encRet())
+}
+
+// --- Mach-O output ---
 
 func (g *basicARM64Gen) writeMachO(outpath string) error {
 	codeBytes := len(g.code) * 4
 	rodataBytes := len(g.rodata)
 
-	// Layout constants
+	// 8 load commands: PAGEZERO(72) + TEXT+2sect(232) + DATA+1sect(152) + LINKEDIT(72) + MAIN(24) + DYLINKER(32) + SYMTAB(24) + DYSYMTAB(80)
 	const headerSize = 32
-	const numCmds = 8
-	// PAGEZERO=72, TEXT=152(seg+1sect), DATA_CONST=152(seg+1sect), DATA=72, LINKEDIT=72, MAIN=24, DYLINKER=32, SYMTAB=24, DYSYMTAB=80
-	// Simplified: PAGEZERO=72, TEXT(+__text)=152, TEXT(+__rodata) — let's put rodata in __TEXT segment
-	// Actually let's keep it simple: __TEXT segment with two sections: __text and __cstring
-	// Segments: PAGEZERO(72) + TEXT(72+80+80=232) + LINKEDIT(72) = 3 segments
-	// + MAIN(24) + DYLINKER(32) + SYMTAB(24) + DYSYMTAB(80)
-	// Total load commands: 6
-	const numCmdsActual = 7
-	const cmdsSize = 72 + 232 + 72 + 24 + 32 + 24 + 80 // 536
+	const numCmdsActual = 8
+	const cmdsSize = 72 + 232 + 152 + 72 + 24 + 32 + 24 + 80 // 688
 	const codesignSlack = 32
 
-	textSectionOff := headerSize + cmdsSize + codesignSlack // offset in file where __text starts
+	textSectionOff := headerSize + cmdsSize + codesignSlack
 
 	// Align rodata to 8 bytes after code
 	rodataSectionOff := textSectionOff + codeBytes
@@ -242,15 +925,35 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	textVMSize := alignUp(textFileSize, machoPageSize)
 	textFileTotal := textVMSize
 
-	linkeditVMAddr := uint64(0x100000000) + textVMSize
+	// __DATA segment: BSS (heap) — no file data, just virtual memory
+	dataVMAddr := uint64(0x100000000) + textVMSize
+	bssSize := uint64(g.heapSize)
+	dataVMSize := alignUp(bssSize, machoPageSize)
 
-	// Patch ADRP + ADD for rodata base pointer (X19)
+	linkeditVMAddr := dataVMAddr + dataVMSize
+
+	// Patch ADRP + ADD for rodata base (X19)
 	rodataVMAddr := uint64(0x100000000) + uint64(rodataSectionOff)
-	adrpPC := uint64(0x100000000) + uint64(textSectionOff) // PC of first instruction
+	adrpPC := uint64(0x100000000) + uint64(textSectionOff)
 	pageOff := int(rodataVMAddr>>12) - int(adrpPC>>12)
 	lowOff := uint32(rodataVMAddr & 0xFFF)
 	g.code[0] = encAdrp(X19, pageOff)
 	g.code[1] = encAddImm(1, X19, X19, lowOff, 0)
+
+	// Patch ADRP + ADD for heap base (X20)
+	heapPC := uint64(0x100000000) + uint64(textSectionOff) + 8 // 3rd instruction = offset 8
+	heapPageOff := int(dataVMAddr>>12) - int(heapPC>>12)
+	heapLowOff := uint32(dataVMAddr & 0xFFF)
+	g.code[2] = encAdrp(X20, heapPageOff)
+	g.code[3] = encAddImm(1, X20, X20, heapLowOff, 0)
+
+	// Patch X21 = X20 + nextVar (string area bump allocator start)
+	g.code[4] = encAddImm(1, X21, X20, uint32(g.nextVar), 0)
+
+	// Patch BL printnum calls
+	for _, idx := range g.printCalls {
+		g.code[idx] = encBl(g.printnumAddr - idx)
+	}
 
 	// Build binary
 	w := &machoWriter{buf: make([]byte, 0, int(textFileTotal)+machoPageSize)}
@@ -263,61 +966,88 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	w.u32(numCmdsActual)
 	w.u32(cmdsSize)
 	w.u32(MH_PIE | MH_DYLDLINK)
-	w.u32(0) // reserved
+	w.u32(0)
 
 	// LC_SEGMENT_64 __PAGEZERO
 	w.u32(LC_SEGMENT_64)
 	w.u32(72)
 	w.strpad("__PAGEZERO", 16)
-	w.u64(0)           // vmaddr
-	w.u64(0x100000000) // vmsize
-	w.u64(0)           // fileoff
-	w.u64(0)           // filesize
-	w.u32(0)           // maxprot
-	w.u32(0)           // initprot
-	w.u32(0)           // nsects
-	w.u32(0)           // flags
+	w.u64(0)
+	w.u64(0x100000000)
+	w.u64(0)
+	w.u64(0)
+	w.u32(0)
+	w.u32(0)
+	w.u32(0)
+	w.u32(0)
 
-	// LC_SEGMENT_64 __TEXT + 2 sections (__text, __cstring)
+	// LC_SEGMENT_64 __TEXT + 2 sections
 	w.u32(LC_SEGMENT_64)
 	w.u32(232) // 72 + 80*2
 	w.strpad("__TEXT", 16)
-	w.u64(0x100000000) // vmaddr
-	w.u64(textVMSize)  // vmsize
-	w.u64(0)           // fileoff
+	w.u64(0x100000000)
+	w.u64(textVMSize)
+	w.u64(0)
 	w.u64(textFileTotal)
 	w.u32(VM_PROT_READ | VM_PROT_EXECUTE)
 	w.u32(VM_PROT_READ | VM_PROT_EXECUTE)
-	w.u32(2) // nsects
-	w.u32(0) // flags
+	w.u32(2)
+	w.u32(0)
 
 	// Section: __text
 	w.strpad("__text", 16)
 	w.strpad("__TEXT", 16)
-	w.u64(0x100000000 + uint64(textSectionOff)) // addr
-	w.u64(uint64(codeBytes))                    // size
-	w.u32(uint32(textSectionOff))               // offset
-	w.u32(2)                                    // align (2^2 = 4)
-	w.u32(0)                                    // reloff
-	w.u32(0)                                    // nreloc
+	w.u64(0x100000000 + uint64(textSectionOff))
+	w.u64(uint64(codeBytes))
+	w.u32(uint32(textSectionOff))
+	w.u32(2) // align 2^2 = 4
+	w.u32(0)
+	w.u32(0)
 	w.u32(S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)
-	w.u32(0) // reserved1
-	w.u32(0) // reserved2
-	w.u32(0) // reserved3
+	w.u32(0)
+	w.u32(0)
+	w.u32(0)
 
 	// Section: __cstring (rodata)
 	w.strpad("__cstring", 16)
 	w.strpad("__TEXT", 16)
-	w.u64(rodataVMAddr)                   // addr
-	w.u64(uint64(rodataBytes))            // size
-	w.u32(uint32(rodataSectionOff))       // offset
-	w.u32(0)                              // align
-	w.u32(0)                              // reloff
-	w.u32(0)                              // nreloc
-	w.u32(S_REGULAR)                      // flags (cstring)
-	w.u32(0)                              // reserved1
-	w.u32(0)                              // reserved2
-	w.u32(0)                              // reserved3
+	w.u64(rodataVMAddr)
+	w.u64(uint64(rodataBytes))
+	w.u32(uint32(rodataSectionOff))
+	w.u32(3) // align 2^3 = 8 (for float64 constants)
+	w.u32(0)
+	w.u32(0)
+	w.u32(S_REGULAR)
+	w.u32(0)
+	w.u32(0)
+	w.u32(0)
+
+	// LC_SEGMENT_64 __DATA + 1 section (__bss)
+	w.u32(LC_SEGMENT_64)
+	w.u32(152) // 72 + 80
+	w.strpad("__DATA", 16)
+	w.u64(dataVMAddr)
+	w.u64(dataVMSize)
+	w.u64(0) // fileoff (no file backing)
+	w.u64(0) // filesize
+	w.u32(VM_PROT_READ | VM_PROT_WRITE)
+	w.u32(VM_PROT_READ | VM_PROT_WRITE)
+	w.u32(1)
+	w.u32(0)
+
+	// Section: __bss
+	w.strpad("__bss", 16)
+	w.strpad("__DATA", 16)
+	w.u64(dataVMAddr)
+	w.u64(bssSize)
+	w.u32(0) // offset (no file data)
+	w.u32(3) // align 2^3 = 8
+	w.u32(0)
+	w.u32(0)
+	w.u32(S_ZEROFILL)
+	w.u32(0)
+	w.u32(0)
+	w.u32(0)
 
 	// LC_SEGMENT_64 __LINKEDIT
 	w.u32(LC_SEGMENT_64)
@@ -335,8 +1065,8 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// LC_MAIN
 	w.u32(LC_MAIN)
 	w.u32(24)
-	w.u64(uint64(textSectionOff)) // entryoff
-	w.u64(0)                      // stacksize
+	w.u64(uint64(textSectionOff))
+	w.u64(0)
 
 	// LC_LOAD_DYLINKER
 	dylinkerPath := "/usr/lib/dyld"
@@ -349,10 +1079,10 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// LC_SYMTAB
 	w.u32(LC_SYMTAB)
 	w.u32(24)
-	w.u32(0) // symoff
-	w.u32(0) // nsyms
-	w.u32(0) // stroff
-	w.u32(0) // strsize
+	w.u32(0)
+	w.u32(0)
+	w.u32(0)
+	w.u32(0)
 
 	// LC_DYSYMTAB
 	w.u32(LC_DYSYMTAB)
@@ -403,8 +1133,8 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	}
 
 	if outpath != "" && outpath != "-" {
-		fmt.Fprintf(os.Stderr, "Wrote %d bytes to %s (%d ARM64 instructions, %d bytes rodata)\n",
-			len(w.buf), outpath, len(g.code), len(g.rodata))
+		fmt.Fprintf(os.Stderr, "Wrote %d bytes to %s (%d instructions, %d bytes rodata, %d variables, %d byte heap)\n",
+			len(w.buf), outpath, len(g.code), len(g.rodata), len(g.vars), g.heapSize)
 		fmt.Fprintf(os.Stderr, "Run: codesign --sign - %s && ./%s\n", outpath, outpath)
 	}
 	return nil

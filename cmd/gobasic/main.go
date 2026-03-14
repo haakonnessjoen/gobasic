@@ -20,6 +20,7 @@ func main() {
 	var termMode bool
 	var generator string
 	var outputFile string
+	var heapSize int
 
 	// Parse flags and collect file args
 	var files []string
@@ -41,6 +42,13 @@ func main() {
 				os.Exit(1)
 			}
 			outputFile = os.Args[i]
+		case "-heap":
+			i++
+			if i >= len(os.Args) {
+				fmt.Fprintln(os.Stderr, "error: -heap requires an argument (bytes)")
+				os.Exit(1)
+			}
+			fmt.Sscanf(os.Args[i], "%d", &heapSize)
 		default:
 			files = append(files, os.Args[i])
 		}
@@ -105,7 +113,7 @@ func main() {
 		}
 		switch generator {
 		case "darwin-arm64":
-			if err := codegen.GenerateDarwinARM64(program, outputFile); err != nil {
+			if err := codegen.GenerateDarwinARM64(program, outputFile, heapSize); err != nil {
 				fmt.Fprintf(os.Stderr, "codegen error: %v\n", err)
 				os.Exit(1)
 			}
