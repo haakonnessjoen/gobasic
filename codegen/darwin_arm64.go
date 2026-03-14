@@ -51,6 +51,13 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.printnumAddr = g.pos()
 	g.emitPrintnumSubroutine()
 
+	// Emit heap overflow handler: write error to stderr, exit(1)
+	g.oomAddr = g.pos()
+	g.emitWriteStringToFd(2, "?Out of string space\n")
+	g.emit(encMovz(0, X0, 1, 0))  // exit code 1
+	g.emit(encMovz(0, X16, 1, 0)) // exit syscall
+	g.emit(encSvc(0x80))
+
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
 		target, ok := g.lineAddr[patch.targetLine]
@@ -86,8 +93,10 @@ type basicARM64Gen struct {
 	nextVar  int            // next available byte offset for variables
 	heapSize int            // total heap size in bytes
 
-	printnumAddr int   // instruction index of printnum subroutine
-	printCalls   []int // instruction indices of BL printnum placeholders
+	printnumAddr    int   // instruction index of printnum subroutine
+	printCalls      []int // instruction indices of BL printnum placeholders
+	oomAddr         int   // instruction index of out-of-memory handler
+	oomPatches      []int // instruction indices of B.GT overflow placeholders
 
 	forStack []forInfo          // active FOR loops awaiting NEXT
 	forTemps map[string][2]int  // variable name → [endOff, stepOff] in heap
@@ -200,6 +209,7 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.floats = make(map[uint64]int)
 	g.addString("\n")
 	g.addString("\t")
+	g.addString("?Out of string space\n")
 	for _, line := range program.Lines {
 		g.collectFromStatement(line.Statement)
 	}
@@ -450,6 +460,34 @@ func (g *basicARM64Gen) compilePrint(s *parser.PrintStatement, lineNum int) {
 	if trailingNewline {
 		g.emitWriteString("\n")
 	}
+}
+
+// emitWriteStringToFd emits a write(fd, ptr, len) for a rodata string.
+func (g *basicARM64Gen) emitWriteStringToFd(fd int, s string) {
+	ref := g.strings[s]
+	emitMovImm(&g.code, 0, X0, uint64(fd))
+	if ref.offset == 0 {
+		g.emit(encMovReg(1, X1, X19))
+	} else if ref.offset <= 0xFFF {
+		g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
+	} else {
+		emitMovImm(&g.code, 1, X1, uint64(ref.offset))
+		g.emit(encAddReg(1, X1, X19, X1))
+	}
+	emitMovImm(&g.code, 0, X2, uint64(ref.length))
+	g.emit(encMovz(0, X16, 4, 0))
+	g.emit(encSvc(0x80))
+}
+
+// emitHeapCheck checks that X21 + sizeReg would not exceed the heap.
+// Must be called BEFORE bumping X21. Uses X0, X1 as scratch (caller-saved).
+func (g *basicARM64Gen) emitHeapCheck(sizeReg int) {
+	g.emit(encAddReg(1, X0, X21, sizeReg))             // X0 = X21 + needed
+	g.emit(encSubReg(1, X0, X0, X20))                  // X0 = offset from heap base
+	emitMovImm(&g.code, 1, X1, uint64(g.heapSize))     // X1 = heap limit
+	g.emit(encCmpReg(1, X0, X1))                        // compare
+	g.oomPatches = append(g.oomPatches, g.pos())
+	g.emit(0) // placeholder B.GT oom_handler
 }
 
 // emitWriteStringRegs emits write(1, X9, X10) for a string in registers.
@@ -729,6 +767,7 @@ func (g *basicARM64Gen) compileStringConcat(e *parser.BinaryExpression, lineNum 
 	// Allocate total_len bytes from string area
 	// X14 = total length, X13 = allocation base
 	g.emit(encAddReg(1, X14, X12, X2)) // X14 = left_len + right_len
+	g.emitHeapCheck(X14)                // check BEFORE allocating
 	g.emit(encMovReg(1, X13, X21))     // X13 = current alloc pointer
 	g.emit(encAddReg(1, X21, X21, X14)) // bump allocator
 
@@ -1007,6 +1046,10 @@ func (g *basicARM64Gen) compileChr(args []parser.Expression, lineNum int) {
 	g.compileExpr(args[0], lineNum)
 	g.emit(encFcvtzs(X11, D0))
 	// Allocate 1 byte from string area, store the character
+	// Check heap space for 1 byte
+	g.emit(encMovz(1, X14, 1, 0))
+	g.emitHeapCheck(X14)
+	// Allocate and store
 	g.emit(encStrb(X11, X21, 0))
 	g.emit(encMovReg(1, X9, X21))
 	g.emit(encAddImm(1, X21, X21, 1, 0))
@@ -1262,6 +1305,11 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL printnum calls
 	for _, idx := range g.printCalls {
 		g.code[idx] = encBl(g.printnumAddr - idx)
+	}
+
+	// Patch heap overflow branches
+	for _, idx := range g.oomPatches {
+		g.code[idx] = encBcond(COND_GT, g.oomAddr-idx)
 	}
 
 	// Build binary

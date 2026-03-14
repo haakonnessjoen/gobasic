@@ -745,6 +745,74 @@ func TestNative_HeapSizeOption(t *testing.T) {
 	}
 }
 
+// --- Heap overflow ---
+
+func TestNative_HeapOverflowConcat(t *testing.T) {
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		t.Skip("native codegen tests require darwin/arm64")
+	}
+	// Use a tiny heap so string concatenation overflows quickly
+	src := "10 LET A$ = \"x\"\n20 FOR I = 1 TO 200\n30 LET A$ = A$ + \"x\"\n40 NEXT I\n"
+	program, errors := parser.Parse(src)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	binPath := filepath.Join(t.TempDir(), "test.bin")
+	if err := GenerateDarwinARM64(program, binPath, 128); err != nil {
+		t.Fatalf("codegen error: %v", err)
+	}
+	if out, err := exec.Command("codesign", "--sign", "-", binPath).CombinedOutput(); err != nil {
+		t.Fatalf("codesign failed: %v\n%s", err, out)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(binPath)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		t.Fatal("expected non-zero exit code for heap overflow")
+	}
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok {
+		t.Fatalf("unexpected error type: %T: %v", err, err)
+	}
+	if exitErr.ExitCode() != 1 {
+		t.Errorf("expected exit code 1, got %d", exitErr.ExitCode())
+	}
+	if !strings.Contains(stderr.String(), "Out of string space") {
+		t.Errorf("expected 'Out of string space' on stderr, got %q", stderr.String())
+	}
+}
+
+func TestNative_HeapOverflowChr(t *testing.T) {
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		t.Skip("native codegen tests require darwin/arm64")
+	}
+	// CHR$ allocates 1 byte each time; with a tiny heap this overflows
+	src := "10 FOR I = 1 TO 200\n20 LET A$ = A$ + CHR$(65)\n30 NEXT I\n"
+	program, errors := parser.Parse(src)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	binPath := filepath.Join(t.TempDir(), "test.bin")
+	if err := GenerateDarwinARM64(program, binPath, 128); err != nil {
+		t.Fatalf("codegen error: %v", err)
+	}
+	if out, err := exec.Command("codesign", "--sign", "-", binPath).CombinedOutput(); err != nil {
+		t.Fatalf("codesign failed: %v\n%s", err, out)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(binPath)
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		t.Fatal("expected non-zero exit code for heap overflow")
+	}
+	if !strings.Contains(stderr.String(), "Out of string space") {
+		t.Errorf("expected 'Out of string space' on stderr, got %q", stderr.String())
+	}
+}
+
 // --- addFloat64 dedup test ---
 
 func TestAddFloat64Dedup(t *testing.T) {
