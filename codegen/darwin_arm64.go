@@ -58,6 +58,14 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.emit(encMovz(0, X16, 1, 0)) // exit syscall
 	g.emit(encSvc(0x80))
 
+	// Emit readline subroutine
+	g.readlineAddr = g.pos()
+	g.emitReadlineSubroutine()
+
+	// Emit atof subroutine
+	g.atofAddr = g.pos()
+	g.emitAtofSubroutine()
+
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
 		target, ok := g.lineAddr[patch.targetLine]
@@ -95,6 +103,10 @@ type basicARM64Gen struct {
 
 	printnumAddr    int   // instruction index of printnum subroutine
 	printCalls      []int // instruction indices of BL printnum placeholders
+	readlineAddr    int   // instruction index of readline subroutine
+	readlineCalls   []int
+	atofAddr        int   // instruction index of atof subroutine
+	atofCalls       []int
 	oomAddr         int   // instruction index of out-of-memory handler
 	oomPatches      []int // instruction indices of B.GT overflow placeholders
 
@@ -210,6 +222,7 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.addString("\n")
 	g.addString("\t")
 	g.addString("?Out of string space\n")
+	g.addString("? ")
 	for _, line := range program.Lines {
 		g.collectFromStatement(line.Statement)
 	}
@@ -248,6 +261,18 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 		}
 	case *parser.NextStatement:
 		// nothing to collect
+	case *parser.InputStatement:
+		if s.Prompt != "" {
+			g.addString(s.Prompt)
+		}
+		for _, v := range s.Variables {
+			g.allocVar(v)
+		}
+	case *parser.LineInputStatement:
+		if s.Prompt != "" {
+			g.addString(s.Prompt)
+		}
+		g.allocVar(s.Variable)
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
@@ -291,6 +316,10 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.compileFor(s, lineNum)
 	case *parser.NextStatement:
 		g.compileNext(s, lineNum)
+	case *parser.InputStatement:
+		g.compileInput(s, lineNum)
+	case *parser.LineInputStatement:
+		g.compileLineInput(s, lineNum)
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.compileStatement(sub, lineNum)
@@ -897,6 +926,117 @@ func (g *basicARM64Gen) compileStringCompare(e *parser.BinaryExpression, lineNum
 	}
 }
 
+// --- INPUT / LINE INPUT ---
+
+func (g *basicARM64Gen) compileLineInput(s *parser.LineInputStatement, lineNum int) {
+	// Print prompt
+	if s.Prompt != "" {
+		g.emitWriteString(s.Prompt)
+	}
+	// BL readline → (X9=ptr, X10=len)
+	g.readlineCalls = append(g.readlineCalls, g.pos())
+	g.emit(0) // placeholder BL readline
+	// Store to string variable
+	off := g.vars[s.Variable]
+	g.emit(encStrUoff64(X9, X20, uint32(off)))
+	g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+}
+
+func (g *basicARM64Gen) compileInput(s *parser.InputStatement, lineNum int) {
+	// Print prompt + "? "
+	if s.Prompt != "" {
+		g.emitWriteString(s.Prompt)
+	}
+	g.emitWriteString("? ")
+
+	// BL readline → full line in (X9=ptr, X10=len)
+	g.readlineCalls = append(g.readlineCalls, g.pos())
+	g.emit(0) // placeholder BL readline
+
+	if len(s.Variables) == 1 {
+		// Single variable: no comma splitting needed
+		g.compileInputAssignOne(s.Variables[0], lineNum)
+	} else {
+		// Multiple variables: parse comma-separated values from the line
+		// Save line ptr/len to stack
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrUoff64(X9, SP, 0))
+		g.emit(encStrUoff64(X10, SP, 8))
+
+		for i, varName := range s.Variables {
+			// Restore current line position
+			g.emit(encLdrUoff64(X9, SP, 0))
+			g.emit(encLdrUoff64(X10, SP, 8))
+
+			if i < len(s.Variables)-1 {
+				// Find next comma: scan X9[0..X10-1] for ','
+				// X11 = index into string
+				g.emit(encMovz(1, X11, 0, 0))
+				scanLoop := g.pos()
+				g.emit(encCmpReg(1, X11, X10))
+				scanDone := g.pos()
+				g.emit(0) // B.GE (no comma found, use rest)
+				g.emit(encLdrbReg(X12, X9, X11))
+				g.emit(encCmpImm(0, X12, ','))
+				commaFound := g.pos()
+				g.emit(0) // B.EQ found
+				g.emit(encAddImm(1, X11, X11, 1, 0))
+				g.emit(encB(scanLoop - g.pos()))
+
+				// .commaFound: X11 = index of comma
+				commaAddr := g.pos()
+				g.code[commaFound] = encBcond(COND_EQ, commaAddr-commaFound)
+				// Current token: ptr=X9, len=X11
+				g.emit(encMovReg(1, X10, X11)) // X10 = token length
+				// Advance line past comma: new_ptr = X9 + X11 + 1, new_len = old_len - X11 - 1
+				g.emit(encAddImm(1, X13, X11, 1, 0))    // X13 = X11 + 1
+				g.emit(encAddReg(1, X14, X9, X13))       // X14 = new ptr
+				// Reload original len from stack for subtraction
+				g.emit(encLdrUoff64(X15, SP, 8))
+				g.emit(encSubReg(1, X15, X15, X13))      // X15 = remaining len
+				// Update stack with new position
+				g.emit(encStrUoff64(X14, SP, 0))
+				g.emit(encStrUoff64(X15, SP, 8))
+				// Jump to assign
+				assignJump := g.pos()
+				g.emit(0) // B .assign
+
+				// .scanDone: no comma, use rest of string
+				scanDoneAddr := g.pos()
+				g.code[scanDone] = encBcond(COND_GE, scanDoneAddr-scanDone)
+				// X10 is already the full remaining length
+				// Mark line as consumed
+				g.emit(encAddReg(1, X14, X9, X10))
+				g.emit(encStrUoff64(X14, SP, 0))
+				g.emit(encMovz(1, X15, 0, 0))
+				g.emit(encStrUoff64(X15, SP, 8))
+
+				// .assign:
+				g.code[assignJump] = encB(g.pos() - assignJump)
+			}
+			// X9 = token ptr, X10 = token len (or full remaining for last var)
+			g.compileInputAssignOne(varName, lineNum)
+		}
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+	}
+}
+
+// compileInputAssignOne assigns the value in (X9, X10) to a variable.
+// For string vars: store ptr+len directly.
+// For numeric vars: call atof to convert string→float64, store result.
+func (g *basicARM64Gen) compileInputAssignOne(varName string, lineNum int) {
+	off := g.vars[varName]
+	if isStringVar(varName) {
+		g.emit(encStrUoff64(X9, X20, uint32(off)))
+		g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+	} else {
+		// BL atof: input (X9, X10) → D0
+		g.atofCalls = append(g.atofCalls, g.pos())
+		g.emit(0) // placeholder BL atof
+		g.emit(encStrFpUoff(D0, X20, uint32(off)))
+	}
+}
+
 // --- Builtin string functions (result in X9=ptr, X10=len) ---
 
 func (g *basicARM64Gen) compileBuiltinString(e *parser.ArrayAccessExpression, lineNum int) {
@@ -1251,6 +1391,187 @@ func (g *basicARM64Gen) emitPrintnumSubroutine() {
 	g.emit(encRet())
 }
 
+// --- Readline subroutine ---
+// Reads a line from stdin into the string heap area.
+// Returns: X9 = pointer to line, X10 = length (excluding newline).
+// Bumps X21 by the bytes read. Clobbers X0-X3, X9-X15.
+
+func (g *basicARM64Gen) emitReadlineSubroutine() {
+	g.emit(encStpPre64(X29, X30, SP, -32))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// X13 = start of allocation (X21), X14 = byte count
+	g.emit(encMovReg(1, X13, X21))
+	g.emit(encMovz(1, X14, 0, 0))
+
+	// .readloop:
+	readLoop := g.pos()
+	// read(0, X21, 1) — read one byte into current X21 position
+	g.emit(encMovz(0, X0, 0, 0))   // stdin
+	g.emit(encMovReg(1, X1, X21))   // buffer = current alloc pointer
+	g.emit(encMovz(0, X2, 1, 0))   // count = 1
+	g.emit(encMovz(0, X16, 3, 0))  // read syscall
+	g.emit(encSvc(0x80))
+
+	// Check if read returned 0 (EOF)
+	cbzEof := g.pos()
+	g.emit(0) // placeholder CBZ X0, .done
+
+	// Check if byte is '\n'
+	g.emit(encLdrb(X15, X21, 0))
+	g.emit(encCmpImm(0, X15, '\n'))
+	newlineBranch := g.pos()
+	g.emit(0) // placeholder B.EQ .done
+
+	// Not newline: advance pointer and counter
+	g.emit(encAddImm(1, X21, X21, 1, 0))
+	g.emit(encAddImm(1, X14, X14, 1, 0))
+
+	// Check heap overflow before next read
+	g.emit(encSubReg(1, X0, X21, X20))
+	emitMovImm(&g.code, 1, X1, uint64(g.heapSize))
+	g.emit(encCmpReg(1, X0, X1))
+	g.oomPatches = append(g.oomPatches, g.pos())
+	g.emit(0) // B.GT oom
+
+	g.emit(encB(readLoop - g.pos()))
+
+	// .done:
+	doneAddr := g.pos()
+	g.code[cbzEof] = encCbz(1, X0, doneAddr-cbzEof)
+	g.code[newlineBranch] = encBcond(COND_EQ, doneAddr-newlineBranch)
+
+	// Result: X9 = line start, X10 = length
+	g.emit(encMovReg(1, X9, X13))
+	g.emit(encMovReg(1, X10, X14))
+
+	g.emit(encLdpPost64(X29, X30, SP, 32))
+	g.emit(encRet())
+}
+
+// --- Atof subroutine ---
+// Converts a decimal string to float64.
+// Input: X9 = string ptr, X10 = string len. Output: D0.
+// Handles optional leading '-', integer part, optional '.' + fractional part.
+// Clobbers X0-X3, X9-X15, D0-D4.
+
+func (g *basicARM64Gen) emitAtofSubroutine() {
+	g.emit(encStpPre64(X29, X30, SP, -16))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// D0 = 0.0 (accumulator), X11 = index, X12 = sign (0=pos, 1=neg)
+	g.emit(encFmovFromGen(D0, XZR))
+	g.emit(encMovz(1, X11, 0, 0))
+	g.emit(encMovz(1, X12, 0, 0))
+
+	// Skip leading spaces
+	skipSpaceLoop := g.pos()
+	g.emit(encCmpReg(1, X11, X10))
+	skipSpaceDone := g.pos()
+	g.emit(0) // B.GE .done (empty string → 0)
+	g.emit(encLdrbReg(X13, X9, X11))
+	g.emit(encCmpImm(0, X13, ' '))
+	skipSpaceNotSpace := g.pos()
+	g.emit(0) // B.NE .check_sign
+	g.emit(encAddImm(1, X11, X11, 1, 0))
+	g.emit(encB(skipSpaceLoop - g.pos()))
+
+	// .check_sign:
+	checkSignAddr := g.pos()
+	g.code[skipSpaceNotSpace] = encBcond(COND_NE, checkSignAddr-skipSpaceNotSpace)
+
+	// Check for '-'
+	g.emit(encCmpImm(0, X13, '-'))
+	notMinus := g.pos()
+	g.emit(0) // B.NE .check_plus
+	g.emit(encMovz(1, X12, 1, 0)) // sign = negative
+	g.emit(encAddImm(1, X11, X11, 1, 0))
+	minusDone := g.pos()
+	g.emit(0) // B .int_part
+
+	// .check_plus:
+	checkPlusAddr := g.pos()
+	g.code[notMinus] = encBcond(COND_NE, checkPlusAddr-notMinus)
+	g.emit(encCmpImm(0, X13, '+'))
+	notPlus := g.pos()
+	g.emit(0) // B.NE .int_part
+	g.emit(encAddImm(1, X11, X11, 1, 0))
+
+	// .int_part: parse integer digits, D0 = D0 * 10 + digit
+	intPartAddr := g.pos()
+	g.code[minusDone] = encB(intPartAddr - minusDone)
+	g.code[notPlus] = encBcond(COND_NE, intPartAddr-notPlus)
+
+	intLoop := g.pos()
+	g.emit(encCmpReg(1, X11, X10))
+	intDone := g.pos()
+	g.emit(0) // B.GE .apply_sign
+	g.emit(encLdrbReg(X13, X9, X11))
+	// Check if digit: X13 - '0' < 10
+	g.emit(encSubImm(0, X14, X13, '0', 0)) // X14 = char - '0'
+	g.emit(encCmpImm(0, X14, 10))
+	notDigit := g.pos()
+	g.emit(0) // B.HS .check_dot (unsigned: handles char < '0')
+	// D0 = D0 * 10 + digit
+	g.emit(encMovz(1, X15, 10, 0))
+	g.emit(encScvtf(D1, X15))       // D1 = 10.0
+	g.emit(encFmul(D0, D0, D1))     // D0 *= 10
+	g.emit(encScvtf(D2, X14))       // D2 = digit
+	g.emit(encFadd(D0, D0, D2))     // D0 += digit
+	g.emit(encAddImm(1, X11, X11, 1, 0))
+	g.emit(encB(intLoop - g.pos()))
+
+	// .check_dot: is it '.'?
+	checkDotAddr := g.pos()
+	g.code[notDigit] = encBcond(COND_HS, checkDotAddr-notDigit)
+	g.emit(encCmpImm(0, X13, '.'))
+	applySignBranch := g.pos()
+	g.emit(0) // B.NE .apply_sign (not a digit or dot → done)
+	g.emit(encAddImm(1, X11, X11, 1, 0)) // skip '.'
+
+	// .frac_part: D3 = divisor (starts at 10, multiplied by 10 each digit)
+	g.emit(encMovz(1, X15, 10, 0))
+	g.emit(encScvtf(D3, X15)) // D3 = 10.0
+
+	fracLoop := g.pos()
+	g.emit(encCmpReg(1, X11, X10))
+	fracDone := g.pos()
+	g.emit(0) // B.GE .apply_sign
+	g.emit(encLdrbReg(X13, X9, X11))
+	g.emit(encSubImm(0, X14, X13, '0', 0))
+	g.emit(encCmpImm(0, X14, 10))
+	fracNotDigit := g.pos()
+	g.emit(0) // B.HS .apply_sign (unsigned: non-digit ends fraction)
+	// D0 += digit / D3
+	g.emit(encScvtf(D2, X14))       // D2 = digit
+	g.emit(encFdiv(D2, D2, D3))     // D2 = digit / divisor
+	g.emit(encFadd(D0, D0, D2))     // D0 += fraction
+	// D3 *= 10 (increase divisor)
+	g.emit(encMovz(1, X15, 10, 0))
+	g.emit(encScvtf(D4, X15))
+	g.emit(encFmul(D3, D3, D4))
+	g.emit(encAddImm(1, X11, X11, 1, 0))
+	g.emit(encB(fracLoop - g.pos()))
+
+	// .apply_sign:
+	applySignAddr := g.pos()
+	g.code[skipSpaceDone] = encBcond(COND_GE, applySignAddr-skipSpaceDone)
+	g.code[intDone] = encBcond(COND_GE, applySignAddr-intDone)
+	g.code[applySignBranch] = encBcond(COND_NE, applySignAddr-applySignBranch)
+	g.code[fracDone] = encBcond(COND_GE, applySignAddr-fracDone)
+	g.code[fracNotDigit] = encBcond(COND_HS, applySignAddr-fracNotDigit)
+
+	// If sign is negative, negate D0
+	noBranch := g.pos()
+	g.emit(0) // CBZ X12, .ret
+	g.emit(encFneg(D0, D0))
+	retAddr := g.pos()
+	g.code[noBranch] = encCbz(1, X12, retAddr-noBranch)
+
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+}
+
 // --- Mach-O output ---
 
 func (g *basicARM64Gen) writeMachO(outpath string) error {
@@ -1310,6 +1631,16 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch heap overflow branches
 	for _, idx := range g.oomPatches {
 		g.code[idx] = encBcond(COND_GT, g.oomAddr-idx)
+	}
+
+	// Patch BL readline calls
+	for _, idx := range g.readlineCalls {
+		g.code[idx] = encBl(g.readlineAddr - idx)
+	}
+
+	// Patch BL atof calls
+	for _, idx := range g.atofCalls {
+		g.code[idx] = encBl(g.atofAddr - idx)
 	}
 
 	// Build binary

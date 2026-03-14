@@ -45,6 +45,38 @@ func runNative(t *testing.T, source string) string {
 	return stdout.String()
 }
 
+// runNativeWithInput compiles, codesigns, and runs with the given stdin input.
+func runNativeWithInput(t *testing.T, source, input string) string {
+	t.Helper()
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		t.Skip("native codegen tests require darwin/arm64")
+	}
+
+	program, errors := parser.Parse(source)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+
+	binPath := filepath.Join(t.TempDir(), "test.bin")
+	if err := GenerateDarwinARM64(program, binPath, 0); err != nil {
+		t.Fatalf("codegen error: %v", err)
+	}
+
+	if out, err := exec.Command("codesign", "--sign", "-", binPath).CombinedOutput(); err != nil {
+		t.Fatalf("codesign failed: %v\n%s", err, out)
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(binPath)
+	cmd.Stdin = strings.NewReader(input)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("binary execution failed: %v\nstderr: %s", err, stderr.String())
+	}
+	return stdout.String()
+}
+
 // --- Instruction encoding tests ---
 
 func TestEncoding_SVC(t *testing.T) {
@@ -810,6 +842,72 @@ func TestNative_HeapOverflowChr(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "Out of string space") {
 		t.Errorf("expected 'Out of string space' on stderr, got %q", stderr.String())
+	}
+}
+
+// --- INPUT / LINE INPUT ---
+
+func TestNative_InputString(t *testing.T) {
+	src := "10 INPUT \"Name\"; N$\n20 PRINT \"Hello, \"; N$\n"
+	out := runNativeWithInput(t, src, "Alice\n")
+	if out != "Name? Hello, Alice\n" {
+		t.Errorf("got %q, want %q", out, "Name? Hello, Alice\n")
+	}
+}
+
+func TestNative_InputNumeric(t *testing.T) {
+	src := "10 INPUT X\n20 PRINT X * 2\n"
+	out := runNativeWithInput(t, src, "21\n")
+	if out != "? 42\n" {
+		t.Errorf("got %q, want %q", out, "? 42\n")
+	}
+}
+
+func TestNative_InputNegativeDecimal(t *testing.T) {
+	src := "10 INPUT X\n20 PRINT X\n"
+	out := runNativeWithInput(t, src, "-3.14\n")
+	if out != "? -3.14\n" {
+		t.Errorf("got %q, want %q", out, "? -3.14\n")
+	}
+}
+
+func TestNative_InputMultiVar(t *testing.T) {
+	src := "10 INPUT A, B\n20 PRINT A + B\n"
+	out := runNativeWithInput(t, src, "10,32\n")
+	if out != "? 42\n" {
+		t.Errorf("got %q, want %q", out, "? 42\n")
+	}
+}
+
+func TestNative_InputMultiMixed(t *testing.T) {
+	src := "10 INPUT N$, X\n20 PRINT N$\n30 PRINT X\n"
+	out := runNativeWithInput(t, src, "Alice,42\n")
+	if out != "? Alice\n42\n" {
+		t.Errorf("got %q, want %q", out, "? Alice\n42\n")
+	}
+}
+
+func TestNative_LineInput(t *testing.T) {
+	src := "10 LINE INPUT \"Enter: \"; T$\n20 PRINT \"Got: \"; T$\n"
+	out := runNativeWithInput(t, src, "Hello, world!\n")
+	if out != "Enter: Got: Hello, world!\n" {
+		t.Errorf("got %q, want %q", out, "Enter: Got: Hello, world!\n")
+	}
+}
+
+func TestNative_InputInLoop(t *testing.T) {
+	src := "10 FOR I = 1 TO 3\n20 INPUT X\n30 PRINT X * X\n40 NEXT I\n"
+	out := runNativeWithInput(t, src, "2\n3\n4\n")
+	if out != "? 4\n? 9\n? 16\n" {
+		t.Errorf("got %q, want %q", out, "? 4\n? 9\n? 16\n")
+	}
+}
+
+func TestNative_InputZero(t *testing.T) {
+	src := "10 INPUT X\n20 PRINT X\n"
+	out := runNativeWithInput(t, src, "0\n")
+	if out != "? 0\n" {
+		t.Errorf("got %q, want %q", out, "? 0\n")
 	}
 }
 

@@ -37,12 +37,13 @@ const (
 const (
 	COND_EQ = 0x0 // equal (Z=1)
 	COND_NE = 0x1 // not equal (Z=0)
+	COND_HS = 0x2 // unsigned higher or same (C=1)
 	COND_MI = 0x4 // minus/negative (N=1) — FP less than
+	COND_LS = 0x9 // unsigned lower or same — FP <=
 	COND_GE = 0xA // signed greater or equal (N=V) — FP >=
 	COND_LT = 0xB // signed less than (N!=V)
 	COND_GT = 0xC // signed greater than (Z=0 && N=V) — FP >
 	COND_LE = 0xD // signed less or equal (Z=1 || N!=V)
-	COND_LS = 0x9 // unsigned lower or same — FP <=
 )
 
 // --- Supervisor call ---
