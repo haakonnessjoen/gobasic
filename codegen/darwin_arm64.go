@@ -22,6 +22,7 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 		rodata:   make([]byte, 0, 256),
 		lineAddr: make(map[int]int),
 		vars:     make(map[string]int),
+		forTemps: make(map[string][2]int),
 		heapSize: heapSize,
 	}
 
@@ -87,6 +88,18 @@ type basicARM64Gen struct {
 
 	printnumAddr int   // instruction index of printnum subroutine
 	printCalls   []int // instruction indices of BL printnum placeholders
+
+	forStack []forInfo          // active FOR loops awaiting NEXT
+	forTemps map[string][2]int  // variable name → [endOff, stepOff] in heap
+}
+
+type forInfo struct {
+	variable  string
+	varOff    int // heap offset of loop variable
+	endOff    int // heap offset of end value
+	stepOff   int // heap offset of step value
+	checkAddr int // instruction index of loop condition check
+	exitPatch int // instruction index of B.GT exit placeholder
 }
 
 func (g *basicARM64Gen) emit(instr uint32) {
@@ -198,11 +211,20 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 		}
 	case *parser.ForStatement:
 		g.allocVar(s.Variable)
+		endOff := g.nextVar
+		g.nextVar += 8
+		stepOff := g.nextVar
+		g.nextVar += 8
+		g.forTemps[s.Variable] = [2]int{endOff, stepOff}
 		g.collectFromExpr(s.Start)
 		g.collectFromExpr(s.End)
 		if s.Step != nil {
 			g.collectFromExpr(s.Step)
+		} else {
+			g.addFloat64(1.0)
 		}
+	case *parser.NextStatement:
+		// nothing to collect
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
@@ -238,6 +260,10 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.compileLet(s, lineNum)
 	case *parser.IfStatement:
 		g.compileIf(s, lineNum)
+	case *parser.ForStatement:
+		g.compileFor(s, lineNum)
+	case *parser.NextStatement:
+		g.compileNext(s, lineNum)
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.compileStatement(sub, lineNum)
@@ -302,6 +328,77 @@ func (g *basicARM64Gen) compileIf(s *parser.IfStatement, lineNum int) {
 		endAddr := g.pos()
 		g.code[endJump] = encBcond(COND_EQ, endAddr-endJump)
 	}
+}
+
+// --- FOR..NEXT ---
+
+func (g *basicARM64Gen) compileFor(s *parser.ForStatement, lineNum int) {
+	varOff := g.vars[s.Variable]
+	temps := g.forTemps[s.Variable]
+	endOff, stepOff := temps[0], temps[1]
+
+	// Initialize loop variable
+	g.compileExpr(s.Start, lineNum)
+	g.emit(encStrFpUoff(D0, X20, uint32(varOff)))
+
+	// Store end value
+	g.compileExpr(s.End, lineNum)
+	g.emit(encStrFpUoff(D0, X20, uint32(endOff)))
+
+	// Store step value (default 1.0)
+	if s.Step != nil {
+		g.compileExpr(s.Step, lineNum)
+	} else {
+		oneOff := g.floats[math.Float64bits(1.0)]
+		g.emit(encLdrFpUoff(D0, X19, uint32(oneOff)))
+	}
+	g.emit(encStrFpUoff(D0, X20, uint32(stepOff)))
+
+	// Loop condition check: exit when (var - end) * step > 0
+	checkAddr := g.pos()
+	g.emit(encLdrFpUoff(D0, X20, uint32(varOff)))
+	g.emit(encLdrFpUoff(D1, X20, uint32(endOff)))
+	g.emit(encLdrFpUoff(D2, X20, uint32(stepOff)))
+	g.emit(encFsub(D3, D0, D1))  // D3 = var - end
+	g.emit(encFmul(D3, D3, D2))  // D3 = (var - end) * step
+	g.emit(encFcmpZero(D3))       // compare with 0
+	exitPatch := g.pos()
+	g.emit(0) // placeholder B.GT exit
+
+	g.forStack = append(g.forStack, forInfo{
+		variable:  s.Variable,
+		varOff:    varOff,
+		endOff:    endOff,
+		stepOff:   stepOff,
+		checkAddr: checkAddr,
+		exitPatch: exitPatch,
+	})
+}
+
+func (g *basicARM64Gen) compileNext(s *parser.NextStatement, lineNum int) {
+	if len(g.forStack) == 0 {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: NEXT without FOR\n", lineNum)
+		os.Exit(1)
+	}
+
+	info := g.forStack[len(g.forStack)-1]
+	if s.Variable != "" && info.variable != s.Variable {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: NEXT %s doesn't match FOR %s\n", lineNum, s.Variable, info.variable)
+		os.Exit(1)
+	}
+	g.forStack = g.forStack[:len(g.forStack)-1]
+
+	// Increment: var += step
+	g.emit(encLdrFpUoff(D0, X20, uint32(info.varOff)))
+	g.emit(encLdrFpUoff(D2, X20, uint32(info.stepOff)))
+	g.emit(encFadd(D0, D0, D2))
+	g.emit(encStrFpUoff(D0, X20, uint32(info.varOff)))
+
+	// Branch back to loop condition check
+	g.emit(encB(info.checkAddr - g.pos()))
+
+	// Patch FOR's exit branch to here
+	g.code[info.exitPatch] = encBcond(COND_GT, g.pos()-info.exitPatch)
 }
 
 // --- PRINT ---

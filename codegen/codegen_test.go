@@ -1,0 +1,722 @@
+package codegen
+
+import (
+	"bytes"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"gobasic/parser"
+)
+
+// runNative compiles a BASIC program to a native ARM64 binary, codesigns it,
+// executes it, and returns stdout. Skips on non-darwin/arm64 platforms.
+func runNative(t *testing.T, source string) string {
+	t.Helper()
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		t.Skip("native codegen tests require darwin/arm64")
+	}
+
+	program, errors := parser.Parse(source)
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+
+	binPath := filepath.Join(t.TempDir(), "test.bin")
+	if err := GenerateDarwinARM64(program, binPath, 0); err != nil {
+		t.Fatalf("codegen error: %v", err)
+	}
+
+	// codesign
+	if out, err := exec.Command("codesign", "--sign", "-", binPath).CombinedOutput(); err != nil {
+		t.Fatalf("codesign failed: %v\n%s", err, out)
+	}
+
+	// run
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(binPath)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("binary execution failed: %v\nstderr: %s", err, stderr.String())
+	}
+	return stdout.String()
+}
+
+// --- Instruction encoding tests ---
+
+func TestEncoding_SVC(t *testing.T) {
+	if got := encSvc(0x80); got != 0xD4001001 {
+		t.Errorf("SVC #0x80: got 0x%08X, want 0xD4001001", got)
+	}
+}
+
+func TestEncoding_ADRP(t *testing.T) {
+	if got := encAdrp(X19, 0); got != 0x90000013 {
+		t.Errorf("ADRP X19, #0: got 0x%08X, want 0x90000013", got)
+	}
+}
+
+func TestEncoding_AddImm(t *testing.T) {
+	if got := encAddImm(1, X1, X19, 0x10, 0); got != 0x91004261 {
+		t.Errorf("ADD X1, X19, #0x10: got 0x%08X, want 0x91004261", got)
+	}
+}
+
+func TestEncoding_SubsImm(t *testing.T) {
+	if got := encSubsImm(1, X13, X13, 1); got != 0xF10005AD {
+		t.Errorf("SUBS X13, X13, #1: got 0x%08X, want 0xF10005AD", got)
+	}
+}
+
+func TestEncoding_MovzW(t *testing.T) {
+	if got := encMovz(0, X0, 1, 0); got != 0x52800020 {
+		t.Errorf("MOVZ W0, #1: got 0x%08X, want 0x52800020", got)
+	}
+}
+
+func TestEncoding_MovReg(t *testing.T) {
+	if got := encMovReg(1, X1, X19); got != 0xAA1303E1 {
+		t.Errorf("MOV X1, X19: got 0x%08X, want 0xAA1303E1", got)
+	}
+}
+
+func TestEncoding_Branch(t *testing.T) {
+	if got := encBl(5); got != 0x94000005 {
+		t.Errorf("BL #5: got 0x%08X, want 0x94000005", got)
+	}
+}
+
+func TestEncoding_Bcond(t *testing.T) {
+	if got := encBcond(COND_EQ, 3); got != 0x54000060 {
+		t.Errorf("B.EQ #3: got 0x%08X, want 0x54000060", got)
+	}
+}
+
+func TestEncoding_CBZ(t *testing.T) {
+	if got := encCbz(1, X9, 5); got != 0xB40000A9 {
+		t.Errorf("CBZ X9, #5: got 0x%08X, want 0xB40000A9", got)
+	}
+}
+
+func TestEncoding_TBZ(t *testing.T) {
+	if got := encTbz(X9, 63, 5); got != 0xB6F800A9 {
+		t.Errorf("TBZ X9, #63, #5: got 0x%08X, want 0xB6F800A9", got)
+	}
+}
+
+func TestEncoding_RET(t *testing.T) {
+	if got := encRet(); got != 0xD65F03C0 {
+		t.Errorf("RET: got 0x%08X, want 0xD65F03C0", got)
+	}
+}
+
+func TestEncoding_StpPre64(t *testing.T) {
+	if got := encStpPre64(X29, X30, SP, -96); got != 0xA9BA7BFD {
+		t.Errorf("STP X29,X30,[SP,#-96]!: got 0x%08X, want 0xA9BA7BFD", got)
+	}
+}
+
+func TestEncoding_LdpPost64(t *testing.T) {
+	if got := encLdpPost64(X29, X30, SP, 96); got != 0xA8C67BFD {
+		t.Errorf("LDP X29,X30,[SP],#96: got 0x%08X, want 0xA8C67BFD", got)
+	}
+}
+
+func TestEncoding_AddReg(t *testing.T) {
+	if got := encAddReg(1, X1, X2, X3); got != 0x8B030041 {
+		t.Errorf("ADD X1, X2, X3: got 0x%08X, want 0x8B030041", got)
+	}
+}
+
+func TestEncoding_SubReg(t *testing.T) {
+	if got := encSubReg(1, X1, X2, X3); got != 0xCB030041 {
+		t.Errorf("SUB X1, X2, X3: got 0x%08X, want 0xCB030041", got)
+	}
+}
+
+func TestEncoding_UDIV(t *testing.T) {
+	if got := encUdiv(1, X9, X9, X12); got != 0x9ACC0929 {
+		t.Errorf("UDIV X9, X9, X12: got 0x%08X, want 0x9ACC0929", got)
+	}
+}
+
+func TestEncoding_MSUB(t *testing.T) {
+	if got := encMsub(1, X14, X13, X12, X9); got != 0x9B0CA5AE {
+		t.Errorf("MSUB X14,X13,X12,X9: got 0x%08X, want 0x9B0CA5AE", got)
+	}
+}
+
+func TestEncoding_FmovToGen(t *testing.T) {
+	if got := encFmovToGen(X9, D0); got != 0x9E660009 {
+		t.Errorf("FMOV X9, D0: got 0x%08X, want 0x9E660009", got)
+	}
+}
+
+func TestEncoding_FmovFromGen(t *testing.T) {
+	if got := encFmovFromGen(D0, XZR); got != 0x9E6703E0 {
+		t.Errorf("FMOV D0, XZR: got 0x%08X, want 0x9E6703E0", got)
+	}
+}
+
+func TestEncoding_FADD(t *testing.T) {
+	if got := encFadd(D0, D1, D0); got != 0x1E602820 {
+		t.Errorf("FADD D0, D1, D0: got 0x%08X, want 0x1E602820", got)
+	}
+}
+
+func TestEncoding_FCMP(t *testing.T) {
+	if got := encFcmp(D0, D1); got != 0x1E612000 {
+		t.Errorf("FCMP D0, D1: got 0x%08X, want 0x1E612000", got)
+	}
+}
+
+func TestEncoding_FCMPZero(t *testing.T) {
+	if got := encFcmpZero(D0); got != 0x1E602008 {
+		t.Errorf("FCMP D0, #0.0: got 0x%08X, want 0x1E602008", got)
+	}
+}
+
+func TestEncoding_SCVTF(t *testing.T) {
+	if got := encScvtf(D0, X9); got != 0x9E620120 {
+		t.Errorf("SCVTF D0, X9: got 0x%08X, want 0x9E620120", got)
+	}
+}
+
+func TestEncoding_FCVTZS(t *testing.T) {
+	if got := encFcvtzs(X9, D0); got != 0x9E780009 {
+		t.Errorf("FCVTZS X9, D0: got 0x%08X, want 0x9E780009", got)
+	}
+}
+
+func TestEncoding_LdrFpUoff(t *testing.T) {
+	if got := encLdrFpUoff(D0, X19, 8); got != 0xFD400660 {
+		t.Errorf("LDR D0, [X19, #8]: got 0x%08X, want 0xFD400660", got)
+	}
+}
+
+func TestEncoding_StrFpUoff(t *testing.T) {
+	if got := encStrFpUoff(D0, X20, 0); got != 0xFD000280 {
+		t.Errorf("STR D0, [X20]: got 0x%08X, want 0xFD000280", got)
+	}
+}
+
+func TestEncoding_CSET(t *testing.T) {
+	if got := encCset(1, X0, COND_EQ); got != 0x9A9F17E0 {
+		t.Errorf("CSET X0, EQ: got 0x%08X, want 0x9A9F17E0", got)
+	}
+}
+
+func TestEncoding_FCSEL(t *testing.T) {
+	if got := encFcsel(D0, D1, D0, COND_EQ); got != 0x1E600C20 {
+		t.Errorf("FCSEL D0, D1, D0, EQ: got 0x%08X, want 0x1E600C20", got)
+	}
+}
+
+func TestEncoding_LdrUoff64(t *testing.T) {
+	if got := encLdrUoff64(X9, X20, 8); got != 0xF9400689 {
+		t.Errorf("LDR X9, [X20, #8]: got 0x%08X, want 0xF9400689", got)
+	}
+}
+
+func TestEncoding_StrUoff64(t *testing.T) {
+	if got := encStrUoff64(X9, X20, 16); got != 0xF9000A89 {
+		t.Errorf("STR X9, [X20, #16]: got 0x%08X, want 0xF9000A89", got)
+	}
+}
+
+func TestEncoding_LdrbReg(t *testing.T) {
+	if got := encLdrbReg(X0, X9, X14); got != 0x386E6920 {
+		t.Errorf("LDRB W0, [X9, X14]: got 0x%08X, want 0x386E6920", got)
+	}
+}
+
+func TestEncoding_StrbReg(t *testing.T) {
+	if got := encStrbReg(X0, X13, X14); got != 0x382E69A0 {
+		t.Errorf("STRB W0, [X13, X14]: got 0x%08X, want 0x382E69A0", got)
+	}
+}
+
+func TestEncoding_CmpReg(t *testing.T) {
+	if got := encCmpReg(1, X10, X12); got != 0xEB0C015F {
+		t.Errorf("CMP X10, X12: got 0x%08X, want 0xEB0C015F", got)
+	}
+}
+
+// --- emitMovImm tests ---
+
+func TestEmitMovImm_Small(t *testing.T) {
+	var code []uint32
+	emitMovImm(&code, 0, X0, 42)
+	if len(code) != 1 {
+		t.Fatalf("expected 1 instruction, got %d", len(code))
+	}
+	// MOVZ W0, #42
+	if code[0] != encMovz(0, X0, 42, 0) {
+		t.Errorf("got 0x%08X, want 0x%08X", code[0], encMovz(0, X0, 42, 0))
+	}
+}
+
+func TestEmitMovImm_Large(t *testing.T) {
+	var code []uint32
+	emitMovImm(&code, 1, X9, 0x12345678)
+	if len(code) != 2 {
+		t.Fatalf("expected 2 instructions, got %d", len(code))
+	}
+}
+
+// --- Native binary execution tests ---
+
+func TestNative_PrintString(t *testing.T) {
+	out := runNative(t, "10 PRINT \"Hello world\"\n")
+	if out != "Hello world\n" {
+		t.Errorf("got %q, want %q", out, "Hello world\n")
+	}
+}
+
+func TestNative_PrintMultipleStrings(t *testing.T) {
+	out := runNative(t, "10 PRINT \"A\"\n20 PRINT \"B\"\n30 PRINT \"C\"\n")
+	if out != "A\nB\nC\n" {
+		t.Errorf("got %q, want %q", out, "A\nB\nC\n")
+	}
+}
+
+func TestNative_PrintSemicolon(t *testing.T) {
+	out := runNative(t, "10 PRINT \"A\";\n20 PRINT \"B\"\n")
+	if out != "AB\n" {
+		t.Errorf("got %q, want %q", out, "AB\n")
+	}
+}
+
+func TestNative_PrintComma(t *testing.T) {
+	out := runNative(t, "10 PRINT \"A\",\"B\"\n")
+	if out != "A\tB\n" {
+		t.Errorf("got %q, want %q", out, "A\tB\n")
+	}
+}
+
+func TestNative_Goto(t *testing.T) {
+	out := runNative(t, "10 PRINT \"A\"\n20 GOTO 40\n30 PRINT \"B\"\n40 PRINT \"C\"\n")
+	if out != "A\nC\n" {
+		t.Errorf("got %q, want %q", out, "A\nC\n")
+	}
+}
+
+func TestNative_End(t *testing.T) {
+	out := runNative(t, "10 PRINT \"A\"\n20 END\n30 PRINT \"B\"\n")
+	if out != "A\n" {
+		t.Errorf("got %q, want %q", out, "A\n")
+	}
+}
+
+func TestNative_Rem(t *testing.T) {
+	out := runNative(t, "10 REM this is a comment\n20 PRINT \"ok\"\n")
+	if out != "ok\n" {
+		t.Errorf("got %q, want %q", out, "ok\n")
+	}
+}
+
+// --- Numeric variables and expressions ---
+
+func TestNative_LetAndPrint(t *testing.T) {
+	out := runNative(t, "10 LET X = 42\n20 PRINT X\n")
+	if out != "42\n" {
+		t.Errorf("got %q, want %q", out, "42\n")
+	}
+}
+
+func TestNative_Arithmetic(t *testing.T) {
+	tests := []struct {
+		expr string
+		want string
+	}{
+		{"2 + 3", "5"},
+		{"10 - 3", "7"},
+		{"6 * 7", "42"},
+		{"22 / 7", "3.142857142"},
+		{"0", "0"},
+		{"-5", "-5"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.expr, func(t *testing.T) {
+			out := runNative(t, "10 PRINT "+tt.expr+"\n")
+			out = strings.TrimRight(out, "\n")
+			if out != tt.want {
+				t.Errorf("PRINT %s: got %q, want %q", tt.expr, out, tt.want)
+			}
+		})
+	}
+}
+
+func TestNative_IntegerDiv(t *testing.T) {
+	out := runNative(t, "10 PRINT 7 \\ 2\n")
+	out = strings.TrimRight(out, "\n")
+	if out != "3" {
+		t.Errorf("got %q, want %q", out, "3")
+	}
+}
+
+func TestNative_Mod(t *testing.T) {
+	out := runNative(t, "10 PRINT 7 MOD 3\n")
+	out = strings.TrimRight(out, "\n")
+	if out != "1" {
+		t.Errorf("got %q, want %q", out, "1")
+	}
+}
+
+func TestNative_VariableArithmetic(t *testing.T) {
+	src := "10 LET X = 10\n20 LET Y = X + 5\n30 PRINT Y\n"
+	out := runNative(t, src)
+	out = strings.TrimRight(out, "\n")
+	if out != "15" {
+		t.Errorf("got %q, want %q", out, "15")
+	}
+}
+
+func TestNative_NestedExpressions(t *testing.T) {
+	src := "10 PRINT (2 + 3) * (4 - 1)\n"
+	out := runNative(t, src)
+	out = strings.TrimRight(out, "\n")
+	if out != "15" {
+		t.Errorf("got %q, want %q", out, "15")
+	}
+}
+
+func TestNative_UnaryNot(t *testing.T) {
+	src := "10 IF NOT 0 THEN PRINT \"yes\" ELSE PRINT \"no\"\n"
+	out := runNative(t, src)
+	if out != "yes\n" {
+		t.Errorf("got %q, want %q", out, "yes\n")
+	}
+}
+
+// --- IF..THEN..ELSE ---
+
+func TestNative_IfThen(t *testing.T) {
+	src := "10 LET X = 5\n20 IF X = 5 THEN PRINT \"yes\"\n"
+	out := runNative(t, src)
+	if out != "yes\n" {
+		t.Errorf("got %q, want %q", out, "yes\n")
+	}
+}
+
+func TestNative_IfThenElse(t *testing.T) {
+	src := "10 LET X = 3\n20 IF X = 5 THEN PRINT \"A\" ELSE PRINT \"B\"\n"
+	out := runNative(t, src)
+	if out != "B\n" {
+		t.Errorf("got %q, want %q", out, "B\n")
+	}
+}
+
+func TestNative_ComparisonOperators(t *testing.T) {
+	tests := []struct {
+		cond string
+		want string
+	}{
+		{"5 = 5", "yes"},
+		{"5 = 3", "no"},
+		{"5 <> 3", "yes"},
+		{"5 <> 5", "no"},
+		{"3 < 5", "yes"},
+		{"5 < 3", "no"},
+		{"5 > 3", "yes"},
+		{"3 > 5", "no"},
+		{"3 <= 5", "yes"},
+		{"5 <= 5", "yes"},
+		{"5 <= 3", "no"},
+		{"5 >= 3", "yes"},
+		{"5 >= 5", "yes"},
+		{"3 >= 5", "no"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cond, func(t *testing.T) {
+			src := "10 IF " + tt.cond + " THEN PRINT \"yes\" ELSE PRINT \"no\"\n"
+			out := strings.TrimRight(runNative(t, src), "\n")
+			if out != tt.want {
+				t.Errorf("IF %s: got %q, want %q", tt.cond, out, tt.want)
+			}
+		})
+	}
+}
+
+func TestNative_AndOr(t *testing.T) {
+	src := "10 IF 1 AND 1 THEN PRINT \"yes\" ELSE PRINT \"no\"\n" +
+		"20 IF 1 AND 0 THEN PRINT \"yes\" ELSE PRINT \"no\"\n" +
+		"30 IF 0 OR 1 THEN PRINT \"yes\" ELSE PRINT \"no\"\n" +
+		"40 IF 0 OR 0 THEN PRINT \"yes\" ELSE PRINT \"no\"\n"
+	out := runNative(t, src)
+	if out != "yes\nno\nyes\nno\n" {
+		t.Errorf("got %q, want %q", out, "yes\nno\nyes\nno\n")
+	}
+}
+
+// --- String variables ---
+
+func TestNative_StringLet(t *testing.T) {
+	src := "10 LET A$ = \"Hello\"\n20 PRINT A$\n"
+	out := runNative(t, src)
+	if out != "Hello\n" {
+		t.Errorf("got %q, want %q", out, "Hello\n")
+	}
+}
+
+func TestNative_StringConcat(t *testing.T) {
+	src := "10 LET A$ = \"Hello\"\n20 LET B$ = \" world\"\n30 PRINT A$ + B$\n"
+	out := runNative(t, src)
+	if out != "Hello world\n" {
+		t.Errorf("got %q, want %q", out, "Hello world\n")
+	}
+}
+
+func TestNative_StringConcatAssign(t *testing.T) {
+	src := "10 LET A$ = \"Hello\"\n20 LET B$ = A$ + \"!\"\n30 PRINT B$\n"
+	out := runNative(t, src)
+	if out != "Hello!\n" {
+		t.Errorf("got %q, want %q", out, "Hello!\n")
+	}
+}
+
+func TestNative_StringCompareEqual(t *testing.T) {
+	src := "10 LET A$ = \"hello\"\n" +
+		"20 IF A$ = \"hello\" THEN PRINT \"match\" ELSE PRINT \"no\"\n" +
+		"30 IF A$ = \"world\" THEN PRINT \"match\" ELSE PRINT \"no\"\n"
+	out := runNative(t, src)
+	if out != "match\nno\n" {
+		t.Errorf("got %q, want %q", out, "match\nno\n")
+	}
+}
+
+func TestNative_StringCompareNotEqual(t *testing.T) {
+	src := "10 LET A$ = \"hi\"\n20 IF A$ <> \"bye\" THEN PRINT \"diff\" ELSE PRINT \"same\"\n"
+	out := runNative(t, src)
+	if out != "diff\n" {
+		t.Errorf("got %q, want %q", out, "diff\n")
+	}
+}
+
+func TestNative_EmptyString(t *testing.T) {
+	src := "10 LET A$ = \"\"\n20 PRINT \"[\";\n30 PRINT A$;\n40 PRINT \"]\"\n"
+	out := runNative(t, src)
+	if out != "[]\n" {
+		t.Errorf("got %q, want %q", out, "[]\n")
+	}
+}
+
+func TestNative_MixedStringNumeric(t *testing.T) {
+	src := "10 LET N$ = \"Alice\"\n20 LET X = 42\n30 PRINT N$\n40 PRINT X\n"
+	out := runNative(t, src)
+	if out != "Alice\n42\n" {
+		t.Errorf("got %q, want %q", out, "Alice\n42\n")
+	}
+}
+
+// --- FOR..NEXT ---
+
+func TestNative_ForNext(t *testing.T) {
+	src := "10 FOR I = 1 TO 5\n20 PRINT I;\n30 NEXT I\n"
+	out := runNative(t, src)
+	if out != "12345" {
+		t.Errorf("got %q, want %q", out, "12345")
+	}
+}
+
+func TestNative_ForNextStep(t *testing.T) {
+	src := "10 FOR I = 0 TO 10 STEP 2\n20 PRINT I;\n30 NEXT I\n"
+	out := runNative(t, src)
+	if out != "0246810" {
+		t.Errorf("got %q, want %q", out, "0246810")
+	}
+}
+
+func TestNative_ForNextNegativeStep(t *testing.T) {
+	src := "10 FOR I = 5 TO 1 STEP -1\n20 PRINT I;\n30 NEXT I\n"
+	out := runNative(t, src)
+	if out != "54321" {
+		t.Errorf("got %q, want %q", out, "54321")
+	}
+}
+
+func TestNative_ForNextNested(t *testing.T) {
+	src := "10 FOR I = 1 TO 2\n20 FOR J = 1 TO 3\n30 PRINT I*10+J;\n40 NEXT J\n50 NEXT I\n"
+	out := runNative(t, src)
+	if out != "111213212223" {
+		t.Errorf("got %q, want %q", out, "111213212223")
+	}
+}
+
+func TestNative_ForNextZeroIterations(t *testing.T) {
+	src := "10 FOR I = 5 TO 1\n20 PRINT \"bad\"\n30 NEXT I\n40 PRINT \"ok\"\n"
+	out := runNative(t, src)
+	if out != "ok\n" {
+		t.Errorf("got %q, want %q", out, "ok\n")
+	}
+}
+
+func TestNative_ForNextFractionalStep(t *testing.T) {
+	src := "10 FOR I = 0 TO 1 STEP 0.5\n20 PRINT I;\n30 NEXT I\n"
+	out := runNative(t, src)
+	if out != "00.51" {
+		t.Errorf("got %q, want %q", out, "00.51")
+	}
+}
+
+// --- Combined / integration ---
+
+func TestNative_GotoLoop(t *testing.T) {
+	src := "10 LET X = 1\n20 IF X > 3 THEN END\n30 PRINT X;\n40 LET X = X + 1\n50 GOTO 20\n"
+	out := runNative(t, src)
+	if out != "123" {
+		t.Errorf("got %q, want %q", out, "123")
+	}
+}
+
+func TestNative_FizzBuzz(t *testing.T) {
+	src := `10 FOR I = 1 TO 15
+20 LET F = 0
+30 IF I - (I\3)*3 <> 0 THEN GOTO 50
+40 PRINT "Fizz";: LET F = 1
+50 IF I - (I\5)*5 <> 0 THEN GOTO 70
+60 PRINT "Buzz";: LET F = 1
+70 IF F = 1 THEN GOTO 90
+80 PRINT I;
+90 PRINT
+100 NEXT I
+`
+	out := runNative(t, src)
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	expected := []string{"1", "2", "Fizz", "4", "Buzz", "Fizz", "7", "8", "Fizz", "Buzz", "11", "Fizz", "13", "14", "FizzBuzz"}
+	if len(lines) != len(expected) {
+		t.Fatalf("got %d lines, want %d:\n%s", len(lines), len(expected), out)
+	}
+	for i, want := range expected {
+		if lines[i] != want {
+			t.Errorf("line %d: got %q, want %q", i+1, lines[i], want)
+		}
+	}
+}
+
+func TestNative_CompoundStatements(t *testing.T) {
+	src := "10 PRINT \"A\";: PRINT \"B\";: PRINT \"C\"\n"
+	out := runNative(t, src)
+	if out != "ABC\n" {
+		t.Errorf("got %q, want %q", out, "ABC\n")
+	}
+}
+
+func TestNative_HeapSizeOption(t *testing.T) {
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		t.Skip("native codegen tests require darwin/arm64")
+	}
+	program, errors := parser.Parse("10 LET X = 1\n20 PRINT X\n")
+	if len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	binPath := filepath.Join(t.TempDir(), "test.bin")
+	if err := GenerateDarwinARM64(program, binPath, 1024); err != nil {
+		t.Fatalf("codegen error with heap=1024: %v", err)
+	}
+	if out, err := exec.Command("codesign", "--sign", "-", binPath).CombinedOutput(); err != nil {
+		t.Fatalf("codesign failed: %v\n%s", err, out)
+	}
+	var stdout bytes.Buffer
+	cmd := exec.Command(binPath)
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("execution failed: %v", err)
+	}
+	if got := strings.TrimRight(stdout.String(), "\n"); got != "1" {
+		t.Errorf("got %q, want %q", got, "1")
+	}
+}
+
+// --- addFloat64 dedup test ---
+
+func TestAddFloat64Dedup(t *testing.T) {
+	g := &basicARM64Gen{
+		rodata: make([]byte, 0),
+		floats: make(map[uint64]int),
+	}
+	off1 := g.addFloat64(3.14)
+	off2 := g.addFloat64(3.14)
+	off3 := g.addFloat64(2.71)
+	if off1 != off2 {
+		t.Errorf("same value should return same offset: %d != %d", off1, off2)
+	}
+	if off1 == off3 {
+		t.Errorf("different values should return different offsets")
+	}
+}
+
+// --- addString dedup test ---
+
+func TestAddStringDedup(t *testing.T) {
+	g := &basicARM64Gen{
+		rodata:  make([]byte, 0),
+		strings: make(map[string]stringRef),
+	}
+	ref1 := g.addString("hello")
+	ref2 := g.addString("hello")
+	ref3 := g.addString("world")
+	if ref1.offset != ref2.offset || ref1.length != ref2.length {
+		t.Errorf("same string should dedup")
+	}
+	if ref1.offset == ref3.offset {
+		t.Errorf("different strings should have different offsets")
+	}
+}
+
+// --- isStringExpr tests ---
+
+func TestIsStringExpr(t *testing.T) {
+	if !isStringExpr(&parser.StringLiteral{Value: "hi"}) {
+		t.Error("StringLiteral should be string expr")
+	}
+	if !isStringExpr(&parser.VariableExpression{Name: "A$"}) {
+		t.Error("A$ should be string expr")
+	}
+	if isStringExpr(&parser.VariableExpression{Name: "X"}) {
+		t.Error("X should not be string expr")
+	}
+	if isStringExpr(&parser.NumberLiteral{Value: 42}) {
+		t.Error("NumberLiteral should not be string expr")
+	}
+	concat := &parser.BinaryExpression{
+		Operator: "+",
+		Left:     &parser.VariableExpression{Name: "A$"},
+		Right:    &parser.StringLiteral{Value: "!"},
+	}
+	if !isStringExpr(concat) {
+		t.Error("string + should be string expr")
+	}
+	add := &parser.BinaryExpression{
+		Operator: "+",
+		Left:     &parser.NumberLiteral{Value: 1},
+		Right:    &parser.NumberLiteral{Value: 2},
+	}
+	if isStringExpr(add) {
+		t.Error("numeric + should not be string expr")
+	}
+}
+
+// --- allocVar size tests ---
+
+func TestAllocVarSizes(t *testing.T) {
+	g := &basicARM64Gen{vars: make(map[string]int)}
+	g.allocVar("X")
+	if g.nextVar != 8 {
+		t.Errorf("numeric var should use 8 bytes, got nextVar=%d", g.nextVar)
+	}
+	g.allocVar("A$")
+	if g.nextVar != 24 {
+		t.Errorf("string var should use 16 bytes, got nextVar=%d", g.nextVar)
+	}
+	// Duplicate allocation should not advance
+	g.allocVar("X")
+	g.allocVar("A$")
+	if g.nextVar != 24 {
+		t.Errorf("duplicate alloc should not advance, got nextVar=%d", g.nextVar)
+	}
+}
+
