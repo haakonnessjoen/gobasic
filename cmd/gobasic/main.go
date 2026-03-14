@@ -18,6 +18,7 @@ func main() {
 	var source string
 	var baseDir string
 	var termMode bool
+	var checkOnly bool
 	var generator string
 	var outputFile string
 	var heapSize int
@@ -28,6 +29,8 @@ func main() {
 		switch os.Args[i] {
 		case "-t", "--terminal":
 			termMode = true
+		case "--check":
+			checkOnly = true
 		case "-g":
 			i++
 			if i >= len(os.Args) {
@@ -100,6 +103,18 @@ func main() {
 			fmt.Fprintln(os.Stderr)
 			os.Exit(1)
 		}()
+	}
+
+	// Syntax check mode
+	if checkOnly {
+		_, errors := parser.Parse(source)
+		if len(errors) > 0 {
+			for _, e := range errors {
+				fmt.Fprintf(os.Stderr, "parse error: %s\n", e)
+			}
+			os.Exit(1)
+		}
+		return
 	}
 
 	// Code generation mode
