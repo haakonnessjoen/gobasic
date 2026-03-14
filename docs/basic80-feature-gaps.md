@@ -2,18 +2,21 @@
 
 Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 
+Estimated coverage: ~96-97% of functional features (excluding IDE/shell and hardware commands).
+
 ## Currently Implemented
 
 ### Core Language
 - `PRINT` with semicolon, comma, multiple expressions, bare PRINT, juxtaposed items (no separator)
-- `PRINT USING` — formatted output with format strings, trailing semicolon suppresses newline
+- `PRINT USING` — formatted output with all format characters: `!`, `\ \`, `&`, `#`, `.`, `+`, `-`, `**`, `$$`, `**$`, `,`, `^^^^`, `_`
 - `PRINT #n, items` — output to file
+- `PRINT #n, USING format$; items` — formatted output to file
 - `INPUT` (with optional prompt, semicolon or comma delimiter, multiple variables with re-prompting)
 - `INPUT #n, var_list` — read from file (comma-separated, strips quotes from WRITE# output)
 - `LINE INPUT` — read entire line including commas
 - `LINE INPUT #n, var$` — read entire line from file
 - `GOTO`, `GOSUB`/`RETURN`
-- `IF`/`THEN`/`ELSE` (with compound statements in branches)
+- `IF`/`THEN`/`ELSE` (with compound statements in branches, nested IF)
 - `LET` (explicit and implicit assignment)
 - `FOR`/`NEXT`/`STEP`/`TO`
 - `NEXT var1, var2` — close multiple loops in one statement
@@ -102,14 +105,27 @@ Reference: BASIC-80 (MBASIC) Reference Manual, Release 5.0+
 
 ## Remaining Gaps
 
+### Quick Wins
+- `KILL "filename"` — delete a file from disk (just `os.Remove()`)
+- `NAME "old" AS "new"` — rename a file on disk (just `os.Rename()`)
+- `INSTR(I, X$, Y$)` — 3-argument form with start position offset (currently only 2-arg `INSTR(X$, Y$)` supported)
+- `D` exponent in number literals — `1.09D-06` as double-precision scientific notation (lexer currently only handles `E`/`e`)
+
+### Small Effort
+- `INPUT$(n, #filenum)` — read n characters from an open file (currently only keyboard input supported)
+- `CHAIN ... ALL` — pass all variables to chained program without COMMON (currently only COMMON variables are passed)
+- `LSET`/`RSET` with non-fielded string variables — left/right-justify a string within its current length (manual documents this use case for formatting output)
+
 ### Medium Effort
 - `INKEY$` — non-blocking keyboard read (requires terminal raw mode)
 - `CONT` — continue execution after STOP (would need to preserve interpreter state)
+- `CHAIN MERGE "filename"` — merge-load overlay and chain (requires merging program lines)
+- `CHAIN ... DELETE range` — delete line range after chain merge
 
 ### Not Applicable / Low Priority
 - `PEEK()` / `POKE` — stubbed (POKE is no-op, PEEK returns 0)
 - `DEF USR` / `USR()` / `CALL` — assembly language interface (no native code)
 - `VARPTR` — variable memory address
 - `WAIT` / `OUT` — port I/O
-- `AUTO` / `DELETE` / `EDIT` / `LIST` / `LOAD` / `MERGE` / `NEW` / `RENUM` / `RUN` / `SAVE` — IDE/shell commands (not needed in batch interpreter)
+- `AUTO` / `DELETE` / `EDIT` / `LIST` / `LLIST` / `LOAD` / `MERGE` / `NEW` / `RENUM` / `RUN` / `SAVE` — IDE/shell commands (not needed in batch interpreter)
 - `CLOAD` / `CSAVE` / `MOTOR` — cassette tape operations
