@@ -196,7 +196,7 @@ state 15
 	statement:  NEXT.IDENT 
 
 	IDENT  shift 70
-	.  reduce 32 (src line 217)
+	.  reduce 32 (src line 229)
 
 
 state 16
@@ -209,25 +209,25 @@ state 16
 state 17
 	statement:  RETURN.    (35)
 
-	.  reduce 35 (src line 229)
+	.  reduce 35 (src line 241)
 
 
 state 18
 	statement:  END.    (36)
 
-	.  reduce 36 (src line 233)
+	.  reduce 36 (src line 245)
 
 
 state 19
 	statement:  SYSTEM.    (37)
 
-	.  reduce 37 (src line 237)
+	.  reduce 37 (src line 249)
 
 
 state 20
 	statement:  REM.    (38)
 
-	.  reduce 38 (src line 241)
+	.  reduce 38 (src line 253)
 
 
 state 21
@@ -289,7 +289,7 @@ state 26
 state 27
 	statement:  RESTORE.    (49)
 
-	.  reduce 49 (src line 285)
+	.  reduce 49 (src line 297)
 
 
 state 28
@@ -335,7 +335,7 @@ state 30
 state 31
 	statement:  WEND.    (56)
 
-	.  reduce 56 (src line 313)
+	.  reduce 56 (src line 325)
 
 
 state 32
@@ -358,14 +358,14 @@ state 33
 	'+'  shift 56
 	'-'  shift 55
 	'('  shift 57
-	.  reduce 60 (src line 329)
+	.  reduce 60 (src line 341)
 
 	expression  goto 88
 
 state 34
 	statement:  STOP.    (61)
 
-	.  reduce 61 (src line 333)
+	.  reduce 61 (src line 345)
 
 
 state 35
@@ -386,7 +386,7 @@ state 36
 state 37
 	statement:  CLS.    (65)
 
-	.  reduce 65 (src line 349)
+	.  reduce 65 (src line 361)
 
 
 state 38
@@ -411,7 +411,7 @@ state 39
 
 	NUMBER  shift 93
 	NEXT  shift 92
-	.  reduce 68 (src line 361)
+	.  reduce 68 (src line 373)
 
 
 40: shift/reduce conflict (shift 58(0), red'n 71(0)) on NUMBER
@@ -428,7 +428,7 @@ state 40
 	'-'  shift 55
 	'('  shift 57
 	'#'  shift 95
-	.  reduce 71 (src line 373)
+	.  reduce 71 (src line 385)
 
 	expression  goto 80
 	expr_list  goto 94
@@ -454,7 +454,7 @@ state 42
 	statement:  CLOSE.    (78)
 
 	'#'  shift 97
-	.  reduce 78 (src line 401)
+	.  reduce 78 (src line 413)
 
 
 state 43
@@ -493,7 +493,7 @@ state 45
 	'+'  shift 56
 	'-'  shift 55
 	'('  shift 57
-	.  reduce 82 (src line 417)
+	.  reduce 82 (src line 429)
 
 	expression  goto 100
 
@@ -590,7 +590,7 @@ state 49
 state 50
 	print_list:  print_item.    (85)
 
-	.  reduce 85 (src line 431)
+	.  reduce 85 (src line 443)
 
 
 state 51
@@ -664,7 +664,7 @@ state 53
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 93 (src line 470)
+	.  reduce 93 (src line 482)
 
 
 state 54
@@ -726,13 +726,13 @@ state 57
 state 58
 	expression:  NUMBER.    (129)
 
-	.  reduce 129 (src line 639)
+	.  reduce 129 (src line 651)
 
 
 state 59
 	expression:  STRING.    (130)
 
-	.  reduce 130 (src line 643)
+	.  reduce 130 (src line 655)
 
 
 60: shift/reduce conflict (shift 130(0), red'n 131(0)) on '('
@@ -741,7 +741,7 @@ state 60
 	expression:  IDENT.'(' expr_list ')' 
 
 	'('  shift 130
-	.  reduce 131 (src line 647)
+	.  reduce 131 (src line 659)
 
 
 state 61
@@ -847,7 +847,7 @@ state 66
 	ident_list:  ident_list.',' IDENT 
 
 	','  shift 139
-	.  reduce 27 (src line 197)
+	.  reduce 27 (src line 209)
 
 
 state 67
@@ -862,7 +862,7 @@ state 67
 state 68
 	ident_list:  IDENT.    (94)
 
-	.  reduce 94 (src line 477)
+	.  reduce 94 (src line 489)
 
 
 state 69
@@ -876,13 +876,13 @@ state 69
 state 70
 	statement:  NEXT IDENT.    (33)
 
-	.  reduce 33 (src line 221)
+	.  reduce 33 (src line 233)
 
 
 state 71
 	statement:  GOSUB NUMBER.    (34)
 
-	.  reduce 34 (src line 225)
+	.  reduce 34 (src line 237)
 
 
 state 72
@@ -890,7 +890,7 @@ state 72
 	statement:  DEFINT IDENT.    (40)
 
 	'-'  shift 143
-	.  reduce 40 (src line 249)
+	.  reduce 40 (src line 261)
 
 
 state 73
@@ -898,7 +898,7 @@ state 73
 	statement:  DEFSNG IDENT.    (42)
 
 	'-'  shift 144
-	.  reduce 42 (src line 257)
+	.  reduce 42 (src line 269)
 
 
 state 74
@@ -906,7 +906,7 @@ state 74
 	statement:  DEFDBL IDENT.    (44)
 
 	'-'  shift 145
-	.  reduce 44 (src line 265)
+	.  reduce 44 (src line 277)
 
 
 state 75
@@ -914,7 +914,7 @@ state 75
 	statement:  DEFSTR IDENT.    (46)
 
 	'-'  shift 146
-	.  reduce 46 (src line 273)
+	.  reduce 46 (src line 285)
 
 
 state 76
@@ -922,13 +922,13 @@ state 76
 	read_list:  read_list.',' read_target 
 
 	','  shift 147
-	.  reduce 47 (src line 277)
+	.  reduce 47 (src line 289)
 
 
 state 77
 	read_list:  read_target.    (101)
 
-	.  reduce 101 (src line 517)
+	.  reduce 101 (src line 529)
 
 
 state 78
@@ -936,7 +936,7 @@ state 78
 	read_target:  IDENT.'(' expr_list ')' 
 
 	'('  shift 148
-	.  reduce 103 (src line 528)
+	.  reduce 103 (src line 540)
 
 
 state 79
@@ -944,7 +944,7 @@ state 79
 	expr_list:  expr_list.',' expression 
 
 	','  shift 149
-	.  reduce 48 (src line 281)
+	.  reduce 48 (src line 293)
 
 
 state 80
@@ -986,7 +986,7 @@ state 80
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 96 (src line 488)
+	.  reduce 96 (src line 500)
 
 
 state 81
@@ -994,13 +994,13 @@ state 81
 	dim_list:  dim_list.',' dim_item 
 
 	','  shift 150
-	.  reduce 50 (src line 289)
+	.  reduce 50 (src line 301)
 
 
 state 82
 	dim_list:  dim_item.    (98)
 
-	.  reduce 98 (src line 499)
+	.  reduce 98 (src line 511)
 
 
 state 83
@@ -1101,7 +1101,7 @@ state 86
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 55 (src line 309)
+	.  reduce 55 (src line 321)
 
 
 state 87
@@ -1152,7 +1152,7 @@ state 88
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 59 (src line 325)
+	.  reduce 59 (src line 337)
 
 
 state 89
@@ -1210,19 +1210,19 @@ state 91
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 66 (src line 353)
+	.  reduce 66 (src line 365)
 
 
 state 92
 	statement:  RESUME NEXT.    (69)
 
-	.  reduce 69 (src line 365)
+	.  reduce 69 (src line 377)
 
 
 state 93
 	statement:  RESUME NUMBER.    (70)
 
-	.  reduce 70 (src line 369)
+	.  reduce 70 (src line 381)
 
 
 state 94
@@ -1230,7 +1230,7 @@ state 94
 	expr_list:  expr_list.',' expression 
 
 	','  shift 149
-	.  reduce 72 (src line 377)
+	.  reduce 72 (src line 389)
 
 
 state 95
@@ -1347,7 +1347,7 @@ state 98
 	'/'  shift 111
 	'^'  shift 112
 	','  shift 163
-	.  reduce 79 (src line 405)
+	.  reduce 79 (src line 417)
 
 
 state 99
@@ -1355,7 +1355,7 @@ state 99
 	ident_list:  ident_list.',' IDENT 
 
 	','  shift 139
-	.  reduce 81 (src line 413)
+	.  reduce 81 (src line 425)
 
 
 state 100
@@ -1399,7 +1399,7 @@ state 100
 	'/'  shift 111
 	'^'  shift 112
 	','  shift 164
-	.  reduce 83 (src line 421)
+	.  reduce 83 (src line 433)
 
 
 state 101
@@ -1426,7 +1426,7 @@ state 102
 	'+'  shift 56
 	'-'  shift 55
 	'('  shift 57
-	.  reduce 91 (src line 458)
+	.  reduce 91 (src line 470)
 
 	expression  goto 53
 	print_item  goto 165
@@ -1449,7 +1449,7 @@ state 103
 	'+'  shift 56
 	'-'  shift 55
 	'('  shift 57
-	.  reduce 92 (src line 463)
+	.  reduce 92 (src line 475)
 
 	expression  goto 53
 	print_item  goto 166
@@ -1457,7 +1457,7 @@ state 103
 state 104
 	print_list:  print_list print_item.    (90)
 
-	.  reduce 90 (src line 454)
+	.  reduce 90 (src line 466)
 
 
 state 105
@@ -1507,13 +1507,13 @@ state 105
 state 106
 	print_list:  ',' print_item.    (86)
 
-	.  reduce 86 (src line 436)
+	.  reduce 86 (src line 448)
 
 
 state 107
 	print_list:  ';' print_item.    (87)
 
-	.  reduce 87 (src line 440)
+	.  reduce 87 (src line 452)
 
 
 state 108
@@ -1802,7 +1802,7 @@ state 126
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 125 (src line 623)
+	.  reduce 125 (src line 635)
 
 
 state 127
@@ -1826,7 +1826,7 @@ state 127
 	expression:  expression.IMP expression 
 	expression:  '-' expression.    (126)
 
-	.  reduce 126 (src line 627)
+	.  reduce 126 (src line 639)
 
 
 state 128
@@ -1850,7 +1850,7 @@ state 128
 	expression:  expression.IMP expression 
 	expression:  '+' expression.    (127)
 
-	.  reduce 127 (src line 631)
+	.  reduce 127 (src line 643)
 
 
 state 129
@@ -1991,7 +1991,7 @@ state 134
 
 	'('  shift 130
 	','  shift 190
-	.  reduce 131 (src line 647)
+	.  reduce 131 (src line 659)
 
 
 state 135
@@ -2250,7 +2250,7 @@ state 157
 state 158
 	statement:  LINE INPUT IDENT.    (63)
 
-	.  reduce 63 (src line 341)
+	.  reduce 63 (src line 353)
 
 
 state 159
@@ -2353,7 +2353,7 @@ state 162
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 77 (src line 397)
+	.  reduce 77 (src line 409)
 
 
 state 163
@@ -2387,13 +2387,13 @@ state 164
 state 165
 	print_list:  print_list ';' print_item.    (88)
 
-	.  reduce 88 (src line 444)
+	.  reduce 88 (src line 456)
 
 
 state 166
 	print_list:  print_list ',' print_item.    (89)
 
-	.  reduce 89 (src line 449)
+	.  reduce 89 (src line 461)
 
 
 state 167
@@ -2438,7 +2438,7 @@ state 168
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 107 (src line 550)
+	.  reduce 107 (src line 562)
 
 
 state 169
@@ -2467,7 +2467,7 @@ state 169
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 108 (src line 555)
+	.  reduce 108 (src line 567)
 
 
 state 170
@@ -2492,7 +2492,7 @@ state 170
 	expression:  expression.IMP expression 
 
 	'^'  shift 112
-	.  reduce 109 (src line 559)
+	.  reduce 109 (src line 571)
 
 
 state 171
@@ -2517,7 +2517,7 @@ state 171
 	expression:  expression.IMP expression 
 
 	'^'  shift 112
-	.  reduce 110 (src line 563)
+	.  reduce 110 (src line 575)
 
 
 state 172
@@ -2542,7 +2542,7 @@ state 172
 	expression:  expression.IMP expression 
 
 	'^'  shift 112
-	.  reduce 111 (src line 567)
+	.  reduce 111 (src line 579)
 
 
 state 173
@@ -2569,7 +2569,7 @@ state 173
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 112 (src line 571)
+	.  reduce 112 (src line 583)
 
 
 state 174
@@ -2597,7 +2597,7 @@ state 174
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 113 (src line 575)
+	.  reduce 113 (src line 587)
 
 
 state 175
@@ -2628,7 +2628,7 @@ state 175
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 114 (src line 579)
+	.  reduce 114 (src line 591)
 
 
 state 176
@@ -2659,7 +2659,7 @@ state 176
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 115 (src line 583)
+	.  reduce 115 (src line 595)
 
 
 state 177
@@ -2690,7 +2690,7 @@ state 177
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 116 (src line 587)
+	.  reduce 116 (src line 599)
 
 
 state 178
@@ -2721,7 +2721,7 @@ state 178
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 117 (src line 591)
+	.  reduce 117 (src line 603)
 
 
 state 179
@@ -2752,7 +2752,7 @@ state 179
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 118 (src line 595)
+	.  reduce 118 (src line 607)
 
 
 state 180
@@ -2783,7 +2783,7 @@ state 180
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 119 (src line 599)
+	.  reduce 119 (src line 611)
 
 
 state 181
@@ -2820,7 +2820,7 @@ state 181
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 120 (src line 603)
+	.  reduce 120 (src line 615)
 
 
 state 182
@@ -2858,7 +2858,7 @@ state 182
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 121 (src line 607)
+	.  reduce 121 (src line 619)
 
 
 state 183
@@ -2897,7 +2897,7 @@ state 183
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 122 (src line 611)
+	.  reduce 122 (src line 623)
 
 
 state 184
@@ -2937,7 +2937,7 @@ state 184
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 123 (src line 615)
+	.  reduce 123 (src line 627)
 
 
 state 185
@@ -2978,13 +2978,13 @@ state 185
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 124 (src line 619)
+	.  reduce 124 (src line 631)
 
 
 state 186
 	expression:  '(' expression ')'.    (128)
 
-	.  reduce 128 (src line 635)
+	.  reduce 128 (src line 647)
 
 
 state 187
@@ -3080,7 +3080,7 @@ state 192
 
 	ELSE  shift 228
 	':'  shift 47
-	.  reduce 20 (src line 169)
+	.  reduce 20 (src line 181)
 
 
 193: shift/reduce conflict (shift 229(0), red'n 21(0)) on ELSE
@@ -3090,25 +3090,25 @@ state 193
 	statement:  IF expression THEN NUMBER.ELSE statement_list 
 
 	ELSE  shift 229
-	.  reduce 21 (src line 173)
+	.  reduce 21 (src line 185)
 
 
 state 194
 	statement:  IF expression GOTO NUMBER.    (25)
 
-	.  reduce 25 (src line 189)
+	.  reduce 25 (src line 201)
 
 
 state 195
 	statement:  IF expression GOSUB NUMBER.    (26)
 
-	.  reduce 26 (src line 193)
+	.  reduce 26 (src line 205)
 
 
 state 196
 	ident_list:  ident_list ',' IDENT.    (95)
 
-	.  reduce 95 (src line 482)
+	.  reduce 95 (src line 494)
 
 
 state 197
@@ -3116,7 +3116,7 @@ state 197
 	ident_list:  ident_list.',' IDENT 
 
 	','  shift 139
-	.  reduce 28 (src line 201)
+	.  reduce 28 (src line 213)
 
 
 state 198
@@ -3124,7 +3124,7 @@ state 198
 	ident_list:  ident_list.',' IDENT 
 
 	','  shift 139
-	.  reduce 29 (src line 205)
+	.  reduce 29 (src line 217)
 
 
 state 199
@@ -3174,31 +3174,31 @@ state 199
 state 200
 	statement:  DEFINT IDENT '-' IDENT.    (39)
 
-	.  reduce 39 (src line 245)
+	.  reduce 39 (src line 257)
 
 
 state 201
 	statement:  DEFSNG IDENT '-' IDENT.    (41)
 
-	.  reduce 41 (src line 253)
+	.  reduce 41 (src line 265)
 
 
 state 202
 	statement:  DEFDBL IDENT '-' IDENT.    (43)
 
-	.  reduce 43 (src line 261)
+	.  reduce 43 (src line 273)
 
 
 state 203
 	statement:  DEFSTR IDENT '-' IDENT.    (45)
 
-	.  reduce 45 (src line 269)
+	.  reduce 45 (src line 281)
 
 
 state 204
 	read_list:  read_list ',' read_target.    (102)
 
-	.  reduce 102 (src line 522)
+	.  reduce 102 (src line 534)
 
 
 state 205
@@ -3249,13 +3249,13 @@ state 206
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 97 (src line 493)
+	.  reduce 97 (src line 505)
 
 
 state 207
 	dim_list:  dim_list ',' dim_item.    (99)
 
-	.  reduce 99 (src line 504)
+	.  reduce 99 (src line 516)
 
 
 state 208
@@ -3272,13 +3272,13 @@ state 209
 	number_list:  number_list.',' NUMBER 
 
 	','  shift 233
-	.  reduce 53 (src line 301)
+	.  reduce 53 (src line 313)
 
 
 state 210
 	number_list:  NUMBER.    (105)
 
-	.  reduce 105 (src line 539)
+	.  reduce 105 (src line 551)
 
 
 state 211
@@ -3286,13 +3286,13 @@ state 211
 	number_list:  number_list.',' NUMBER 
 
 	','  shift 233
-	.  reduce 54 (src line 305)
+	.  reduce 54 (src line 317)
 
 
 state 212
 	statement:  ON ERROR GOTO NUMBER.    (67)
 
-	.  reduce 67 (src line 357)
+	.  reduce 67 (src line 369)
 
 
 state 213
@@ -3343,13 +3343,13 @@ state 214
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 58 (src line 321)
+	.  reduce 58 (src line 333)
 
 
 state 215
 	statement:  SWAP IDENT ',' IDENT.    (62)
 
-	.  reduce 62 (src line 337)
+	.  reduce 62 (src line 349)
 
 
 state 216
@@ -3434,7 +3434,7 @@ state 221
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 80 (src line 409)
+	.  reduce 80 (src line 421)
 
 
 state 222
@@ -3476,7 +3476,7 @@ state 222
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 84 (src line 425)
+	.  reduce 84 (src line 437)
 
 
 state 223
@@ -3492,7 +3492,7 @@ state 223
 state 224
 	expression:  IDENT '(' expr_list ')'.    (132)
 
-	.  reduce 132 (src line 651)
+	.  reduce 132 (src line 663)
 
 
 state 225
@@ -3675,13 +3675,13 @@ state 230
 state 231
 	read_target:  IDENT '(' expr_list ')'.    (104)
 
-	.  reduce 104 (src line 533)
+	.  reduce 104 (src line 545)
 
 
 state 232
 	dim_item:  IDENT '(' expr_list ')'.    (100)
 
-	.  reduce 100 (src line 510)
+	.  reduce 100 (src line 522)
 
 
 state 233
@@ -3701,7 +3701,7 @@ state 234
 state 235
 	statement:  LINE INPUT STRING ';' IDENT.    (64)
 
-	.  reduce 64 (src line 345)
+	.  reduce 64 (src line 357)
 
 
 state 236
@@ -3709,7 +3709,7 @@ state 236
 	expr_list:  expr_list.',' expression 
 
 	','  shift 149
-	.  reduce 73 (src line 381)
+	.  reduce 73 (src line 393)
 
 
 state 237
@@ -3813,7 +3813,7 @@ state 244
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 52 (src line 297)
+	.  reduce 52 (src line 309)
 
 
 245: shift/reduce conflict (shift 47(0), red'n 19(0)) on ':'
@@ -3823,19 +3823,19 @@ state 245
 	statement:  IF expression THEN statement_list ELSE statement_list.    (19)
 
 	':'  shift 47
-	.  reduce 19 (src line 165)
+	.  reduce 19 (src line 177)
 
 
 state 246
 	statement:  IF expression THEN statement_list ELSE NUMBER.    (24)
 
-	.  reduce 24 (src line 185)
+	.  reduce 24 (src line 197)
 
 
 state 247
 	statement:  IF expression THEN NUMBER ELSE NUMBER.    (22)
 
-	.  reduce 22 (src line 177)
+	.  reduce 22 (src line 189)
 
 
 248: shift/reduce conflict (shift 47(0), red'n 23(0)) on ':'
@@ -3845,7 +3845,7 @@ state 248
 	statement:  IF expression THEN NUMBER ELSE statement_list.    (23)
 
 	':'  shift 47
-	.  reduce 23 (src line 181)
+	.  reduce 23 (src line 193)
 
 
 state 249
@@ -3889,13 +3889,13 @@ state 249
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 30 (src line 209)
+	.  reduce 30 (src line 221)
 
 
 state 250
 	number_list:  number_list ',' NUMBER.    (106)
 
-	.  reduce 106 (src line 544)
+	.  reduce 106 (src line 556)
 
 
 state 251
@@ -3993,7 +3993,7 @@ state 255
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 51 (src line 293)
+	.  reduce 51 (src line 305)
 
 
 state 256
@@ -4106,7 +4106,7 @@ state 259
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 57 (src line 317)
+	.  reduce 57 (src line 329)
 
 
 state 260
@@ -4148,7 +4148,7 @@ state 260
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 74 (src line 385)
+	.  reduce 74 (src line 397)
 
 
 state 261
@@ -4190,7 +4190,7 @@ state 261
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 75 (src line 389)
+	.  reduce 75 (src line 401)
 
 
 state 262
@@ -4232,7 +4232,7 @@ state 262
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 76 (src line 393)
+	.  reduce 76 (src line 405)
 
 
 state 263
@@ -4281,7 +4281,7 @@ state 264
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 18 (src line 161)
+	.  reduce 18 (src line 167)
 
 
 state 265
@@ -4323,7 +4323,7 @@ state 265
 	'*'  shift 110
 	'/'  shift 111
 	'^'  shift 112
-	.  reduce 31 (src line 213)
+	.  reduce 31 (src line 225)
 
 
 state 266

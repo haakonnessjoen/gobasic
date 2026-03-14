@@ -156,11 +156,23 @@ statement:
 	}
 	| IDENT '(' IDENT ',' expression ',' expression ')' '=' expression
 	{
-		$$ = &MidAssignStatement{Variable: $3, Start: $5, Length: $7, Value: $10}
+		if $1 == "MID$" {
+			$$ = &MidAssignStatement{Variable: $3, Start: $5, Length: $7, Value: $10}
+		} else {
+			// Array assignment: A(X,Y,Z) = expr — first index is a variable
+			indices := []Expression{&VariableExpression{Name: $3}, $5, $7}
+			$$ = &ArrayAssignStatement{Name: $1, Indices: indices, Value: $10}
+		}
 	}
 	| IDENT '(' IDENT ',' expression ')' '=' expression
 	{
-		$$ = &MidAssignStatement{Variable: $3, Start: $5, Value: $8}
+		if $1 == "MID$" {
+			$$ = &MidAssignStatement{Variable: $3, Start: $5, Value: $8}
+		} else {
+			// Array assignment: A(X,Y) = expr — first index is a variable
+			indices := []Expression{&VariableExpression{Name: $3}, $5}
+			$$ = &ArrayAssignStatement{Name: $1, Indices: indices, Value: $8}
+		}
 	}
 	| IF expression THEN statement_list ELSE statement_list
 	{
