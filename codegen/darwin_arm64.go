@@ -730,16 +730,39 @@ func (g *basicARM64Gen) compileBinaryExpr(e *parser.BinaryExpression, lineNum in
 		g.emit(encFdiv(D0, D1, D0))
 	case "\\":
 		// Integer division: INT(left) \ INT(right)
-		g.emit(encFcvtzs(X9, D1))
-		g.emit(encFcvtzs(X10, D0))
+		// Division by zero → Inf (matching BASIC-80: "execution continues")
+		g.emit(encFcvtzs(X9, D1))  // X9 = INT(left)
+		g.emit(encFcvtzs(X10, D0)) // X10 = INT(right)
+		okIdx := g.pos()
+		g.emit(0) // placeholder CBNZ X10, .ok (skip if non-zero)
+		// Divisor is zero: FDIV D1/D0 gives correctly-signed Inf
+		g.emit(encFdiv(D0, D1, D0))
+		endIdx := g.pos()
+		g.emit(0) // B .end
+		// .ok: normal integer division
+		okAddr := g.pos()
+		g.code[okIdx] = encCbnz(1, X10, okAddr-okIdx)
 		g.emit(encUdiv(1, X9, X9, X10))
 		g.emit(encScvtf(D0, X9))
+		endAddr := g.pos()
+		g.code[endIdx] = encB(endAddr - endIdx)
 	case "MOD":
+		// Modulo: left MOD right. Division by zero → 0
 		g.emit(encFcvtzs(X9, D1))
 		g.emit(encFcvtzs(X10, D0))
+		skipIdx := g.pos()
+		g.emit(0) // placeholder CBNZ X10, .ok
+		// X10 == 0: result is 0
+		g.emit(encFmovFromGen(D0, XZR))
+		endIdx := g.pos()
+		g.emit(0) // B .end
+		okAddr := g.pos()
+		g.code[skipIdx] = encCbnz(1, X10, okAddr-skipIdx)
 		g.emit(encUdiv(1, X11, X9, X10))
 		g.emit(encMsub(1, X9, X11, X10, X9)) // X9 = X9 - X11*X10
 		g.emit(encScvtf(D0, X9))
+		endAddr := g.pos()
+		g.code[endIdx] = encB(endAddr - endIdx)
 	case "^":
 		// Power — not trivial in pure ARM64 without libm. Use repeated multiply for integer exponents.
 		// For now, unsupported.
@@ -1433,6 +1456,43 @@ func (g *basicARM64Gen) emitPrintnumSubroutine() {
 	g.emit(encAddImm(1, X29, SP, 0, 0))
 	// X15 = SP + 16 (output buffer pointer, advances forward)
 	g.emit(encAddImm(1, X15, SP, 16, 0))
+
+	// Check for Inf/NaN: finite * 0 = 0, but Inf * 0 = NaN
+	g.emit(encFmovFromGen(D1, XZR))  // D1 = 0.0
+	g.emit(encFmul(D2, D0, D1))      // D2 = D0 * 0 (NaN if D0 is Inf)
+	g.emit(encFcmp(D2, D2))          // NaN != NaN sets VS flag
+	notInfBranch := g.pos()
+	g.emit(0) // placeholder B.VC .not_inf (VC = ordered = finite)
+	// It's Inf: print sign if negative, print "Inf", return
+	g.emit(encFmovToGen(X9, D0))
+	notNegBranch := g.pos()
+	g.emit(0) // placeholder TBZ X9, #63, .notneg
+	g.emit(encMovz(0, X13, '-', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	notNegAddr := g.pos()
+	g.code[notNegBranch] = encTbz(X9, 63, notNegAddr-notNegBranch)
+	// Write "Inf"
+	g.emit(encMovz(0, X13, 'I', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encMovz(0, X13, 'n', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encMovz(0, X13, 'f', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	// Write to stdout
+	g.emit(encMovz(0, X0, 1, 0))          // fd = 1 (stdout)
+	g.emit(encAddImm(1, X1, SP, 16, 0))   // buf = SP+16
+	g.emit(encSubReg(1, X2, X15, X1))     // len = X15 - X1
+	g.emit(encMovz(0, X16, 4, 0))         // write syscall
+	g.emit(encSvc(0x80))
+	// Epilogue: LDP X29, X30, [SP], #96; RET
+	g.emit(encLdpPost64(X29, X30, SP, 96))
+	g.emit(encRet())
+	// .not_inf:
+	g.code[notInfBranch] = encBcond(COND_VC, g.pos()-notInfBranch)
 
 	// Handle sign: FMOV X9, D0; TBZ X9, #63, .nonneg
 	g.emit(encFmovToGen(X9, D0))

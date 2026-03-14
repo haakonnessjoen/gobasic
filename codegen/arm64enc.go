@@ -39,6 +39,8 @@ const (
 	COND_NE = 0x1 // not equal (Z=0)
 	COND_HS = 0x2 // unsigned higher or same (C=1)
 	COND_MI = 0x4 // minus/negative (N=1) — FP less than
+	COND_VS = 0x6 // overflow set (V=1) — FP unordered
+	COND_VC = 0x7 // overflow clear (V=0) — FP ordered
 	COND_LS = 0x9 // unsigned lower or same — FP <=
 	COND_GE = 0xA // signed greater or equal (N=V) — FP >=
 	COND_LT = 0xB // signed less than (N!=V)
