@@ -1119,6 +1119,10 @@ func (g *basicARM64Gen) compileBuiltinString(e *parser.ArrayAccessExpression, li
 		g.compileRight(e.Indices, lineNum)
 	case "CHR$":
 		g.compileChr(e.Indices, lineNum)
+	case "STRING$":
+		g.compileStringDollar(e.Indices, lineNum)
+	case "SPACE$":
+		g.compileSpaceDollar(e.Indices, lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string function %s\n", lineNum, e.Name)
 		os.Exit(1)
@@ -1264,6 +1268,88 @@ func (g *basicARM64Gen) compileChr(args []parser.Expression, lineNum int) {
 	g.emit(encMovReg(1, X9, X21))
 	g.emit(encAddImm(1, X21, X21, 1, 0))
 	emitMovImm(&g.code, 1, X10, 1) // length = 1
+}
+
+// compileStringDollar: STRING$(n, code) or STRING$(n, str$)
+// Allocates n bytes in the string area, fills with the character.
+func (g *basicARM64Gen) compileStringDollar(args []parser.Expression, lineNum int) {
+	if len(args) != 2 {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: STRING$ requires 2 arguments\n", lineNum)
+		os.Exit(1)
+	}
+
+	// Evaluate n → D0 → X13
+	g.compileExpr(args[0], lineNum)
+	g.emit(encFcvtzs(X13, D0)) // X13 = count
+
+	// Evaluate char: could be numeric (ASCII code) or string (first char)
+	if isStringExpr(args[1]) {
+		// Save count
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrUoff64(X13, SP, 0))
+		g.compileStringExpr(args[1], lineNum) // X9=ptr, X10=len
+		g.emit(encLdrb(X14, X9, 0))           // X14 = first char
+		g.emit(encLdrUoff64(X13, SP, 0))
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+	} else {
+		// Save count
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrUoff64(X13, SP, 0))
+		g.compileExpr(args[1], lineNum)
+		g.emit(encFcvtzs(X14, D0)) // X14 = ASCII code
+		g.emit(encLdrUoff64(X13, SP, 0))
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+	}
+
+	// Now X13 = count, X14 = char byte
+	// Check heap space
+	g.emitHeapCheck(X13)
+
+	// Allocate: X9 = X21 (result ptr), bump X21 by X13
+	g.emit(encMovReg(1, X9, X21))
+	g.emit(encAddReg(1, X21, X21, X13))
+
+	// Fill loop: store X14 at [X9+X15] for X15 = 0..X13-1
+	g.emit(encMovz(1, X15, 0, 0))
+	fillLoop := g.pos()
+	g.emit(encCmpReg(1, X15, X13))
+	fillDone := g.pos()
+	g.emit(0) // B.GE done
+	g.emit(encStrbReg(X14, X9, X15))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encB(fillLoop - g.pos()))
+	g.code[fillDone] = encBcond(COND_GE, g.pos()-fillDone)
+
+	// Result: X9 = ptr (already set), X10 = count
+	g.emit(encMovReg(1, X10, X13))
+}
+
+// compileSpaceDollar: SPACE$(n) — n space characters. Sugar for STRING$(n, 32).
+func (g *basicARM64Gen) compileSpaceDollar(args []parser.Expression, lineNum int) {
+	if len(args) != 1 {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: SPACE$ requires 1 argument\n", lineNum)
+		os.Exit(1)
+	}
+
+	g.compileExpr(args[0], lineNum)
+	g.emit(encFcvtzs(X13, D0))       // X13 = count
+	g.emit(encMovz(0, X14, ' ', 0))  // X14 = space
+
+	g.emitHeapCheck(X13)
+	g.emit(encMovReg(1, X9, X21))
+	g.emit(encAddReg(1, X21, X21, X13))
+
+	g.emit(encMovz(1, X15, 0, 0))
+	fillLoop := g.pos()
+	g.emit(encCmpReg(1, X15, X13))
+	fillDone := g.pos()
+	g.emit(0)
+	g.emit(encStrbReg(X14, X9, X15))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encB(fillLoop - g.pos()))
+	g.code[fillDone] = encBcond(COND_GE, g.pos()-fillDone)
+
+	g.emit(encMovReg(1, X10, X13))
 }
 
 // --- Builtin numeric functions (result in D0) ---

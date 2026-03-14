@@ -658,6 +658,41 @@ func TestNative_LenOfConcat(t *testing.T) {
 	}
 }
 
+func TestNative_StringDollarNumeric(t *testing.T) {
+	out := runNative(t, "10 PRINT STRING$(5, 42)\n")
+	if out != "*****\n" {
+		t.Errorf("got %q, want %q", out, "*****\n")
+	}
+}
+
+func TestNative_StringDollarString(t *testing.T) {
+	out := runNative(t, "10 PRINT STRING$(3, \"X\")\n")
+	if out != "XXX\n" {
+		t.Errorf("got %q, want %q", out, "XXX\n")
+	}
+}
+
+func TestNative_StringDollarZero(t *testing.T) {
+	out := runNative(t, "10 PRINT \"[\";STRING$(0, 65);\"]\"\n")
+	if out != "[]\n" {
+		t.Errorf("got %q, want %q", out, "[]\n")
+	}
+}
+
+func TestNative_SpaceDollar(t *testing.T) {
+	out := runNative(t, "10 PRINT \"[\";\n20 PRINT SPACE$(3);\n30 PRINT \"]\"\n")
+	if out != "[   ]\n" {
+		t.Errorf("got %q, want %q", out, "[   ]\n")
+	}
+}
+
+func TestNative_StringDollarConcat(t *testing.T) {
+	out := runNative(t, "10 PRINT STRING$(3, \"=\") + \"> go\"\n")
+	if out != "===> go\n" {
+		t.Errorf("got %q, want %q", out, "===> go\n")
+	}
+}
+
 // --- FOR..NEXT ---
 
 func TestNative_ForNext(t *testing.T) {
