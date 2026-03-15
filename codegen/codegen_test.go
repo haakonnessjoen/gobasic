@@ -1764,3 +1764,25 @@ func TestNative_EOF(t *testing.T) {
 	}
 }
 
+// --- Integration test exercising multiple features together ---
+
+func TestNative_Integration(t *testing.T) {
+	src := `10 DIM A(10)
+20 FOR I = 1 TO 10
+30 A(I) = I * I
+40 NEXT
+50 DEF FNSUM(N) = N * (N + 1) * (2*N + 1) / 6
+60 S = 0
+70 I = 1
+80 WHILE I <= 10
+90 S = S + A(I)
+100 I = I + 1
+110 WEND
+120 IF S = FNSUM(10) THEN PRINT "match"
+`
+	got := runNative(t, src)
+	if got != "match\n" {
+		t.Errorf("integration: got %q, want %q", got, "match\n")
+	}
+}
+
