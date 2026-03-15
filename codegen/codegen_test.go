@@ -1550,3 +1550,29 @@ func TestNative_WhileWend_Nested(t *testing.T) {
 	}
 }
 
+// --- ON GOTO / ON GOSUB ---
+
+func TestNative_OnGoto(t *testing.T) {
+	src := "10 X = 2\n20 ON X GOTO 40, 50, 60\n30 PRINT \"fall\"\n35 GOTO 70\n40 PRINT \"one\"\n45 GOTO 70\n50 PRINT \"two\"\n55 GOTO 70\n60 PRINT \"three\"\n70 END\n"
+	got := runNative(t, src)
+	if got != "two\n" {
+		t.Errorf("ON GOTO: got %q, want %q", got, "two\n")
+	}
+}
+
+func TestNative_OnGoto_OutOfRange(t *testing.T) {
+	src := "10 X = 5\n20 ON X GOTO 40, 50\n30 PRINT \"fall\"\n35 GOTO 60\n40 PRINT \"one\"\n45 GOTO 60\n50 PRINT \"two\"\n60 END\n"
+	got := runNative(t, src)
+	if got != "fall\n" {
+		t.Errorf("ON GOTO out of range: got %q, want %q", got, "fall\n")
+	}
+}
+
+func TestNative_OnGosub(t *testing.T) {
+	src := "10 X = 1\n20 ON X GOSUB 50, 60\n30 PRINT \"back\"\n40 END\n50 PRINT \"sub1\"\n55 RETURN\n60 PRINT \"sub2\"\n65 RETURN\n"
+	got := runNative(t, src)
+	if got != "sub1\nback\n" {
+		t.Errorf("ON GOSUB: got %q, want %q", got, "sub1\nback\n")
+	}
+}
+

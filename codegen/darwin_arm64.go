@@ -693,7 +693,7 @@ func (g *basicARM64Gen) compileOnGosub(s *parser.OnGosubStatement, lineNum int) 
 	g.emit(encSubImm(1, SP, SP, 16, 0))
 	g.emit(encStrUoff64(X0, SP, 0))
 
-	// Save index
+	// Save index above the return frame
 	g.emit(encSubImm(1, SP, SP, 16, 0))
 	g.emit(encStrUoff64(X9, SP, 0))
 
@@ -702,6 +702,8 @@ func (g *basicARM64Gen) compileOnGosub(s *parser.OnGosubStatement, lineNum int) 
 		g.emit(encCmpImm(1, X9, uint32(i+1)))
 		skipIdx := g.pos()
 		g.emit(0) // B.NE .skip
+		// Pop index slot before branching — RETURN expects only the return frame
+		g.emit(encAddImm(1, SP, SP, 16, 0))
 		if addr, ok := g.lineAddr[target]; ok {
 			g.emit(encB(addr - g.pos()))
 		} else {
@@ -711,7 +713,7 @@ func (g *basicARM64Gen) compileOnGosub(s *parser.OnGosubStatement, lineNum int) 
 		g.code[skipIdx] = encBcond(COND_NE, g.pos()-skipIdx)
 	}
 
-	// Pop index slot
+	// Pop index slot (fall-through, no GOSUB taken)
 	g.emit(encAddImm(1, SP, SP, 16, 0))
 	// Pop return frame (fall-through, no GOSUB taken)
 	g.emit(encAddImm(1, SP, SP, 16, 0))
