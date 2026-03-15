@@ -214,6 +214,7 @@ var stringBuiltins = map[string]bool{
 // numericBuiltins that return numbers
 var numericBuiltins = map[string]bool{
 	"LEN": true, "ASC": true, "VAL": true, "INSTR": true,
+	"SQR": true, "INT": true, "ABS": true, "SGN": true,
 }
 
 func (g *basicARM64Gen) collectConstants(program *parser.Program) {
@@ -1416,6 +1417,42 @@ func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, l
 		// INSTR requires runtime string search — not yet implemented
 		fmt.Fprintf(os.Stderr, "codegen: line %d: INSTR not yet supported in codegen\n", lineNum)
 		os.Exit(1)
+	case "SQR":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: SQR requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFsqrt(D0, D0))
+	case "INT":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: INT requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFrintm(D0, D0))
+	case "ABS":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: ABS requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFabs(D0, D0))
+	case "SGN":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: SGN requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		// SGN: -1 if negative, 0 if zero, 1 if positive
+		g.emit(encFcmpZero(D0))
+		negOff := g.addFloat64(-1.0)
+		posOff := g.addFloat64(1.0)
+		g.emit(encLdrFpUoff(D1, X19, uint32(negOff))) // D1 = -1.0
+		g.emit(encLdrFpUoff(D2, X19, uint32(posOff))) // D2 = 1.0
+		g.emit(encFmovFromGen(D0, XZR))                // D0 = 0.0 (default)
+		g.emit(encFcsel(D0, D1, D0, COND_MI))          // if negative, D0 = -1
+		g.emit(encFcsel(D0, D2, D0, COND_GT))          // if positive, D0 = 1
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported numeric function %s\n", lineNum, e.Name)
 		os.Exit(1)

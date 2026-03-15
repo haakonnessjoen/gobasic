@@ -1236,6 +1236,57 @@ func TestIsStringExpr(t *testing.T) {
 	}
 }
 
+// --- Hardware math functions ---
+
+func TestNative_SQR(t *testing.T) {
+	got := runNative(t, "10 PRINT SQR(4)\n")
+	if got != "2\n" {
+		t.Errorf("SQR(4): got %q, want %q", got, "2\n")
+	}
+}
+
+func TestNative_INT(t *testing.T) {
+	got := runNative(t, "10 PRINT INT(3.7)\n")
+	if got != "3\n" {
+		t.Errorf("INT(3.7): got %q, want %q", got, "3\n")
+	}
+}
+
+func TestNative_INT_Negative(t *testing.T) {
+	got := runNative(t, "10 PRINT INT(-3.7)\n")
+	if got != "-4\n" {
+		t.Errorf("INT(-3.7): got %q, want %q", got, "-4\n")
+	}
+}
+
+func TestNative_ABS(t *testing.T) {
+	got := runNative(t, "10 PRINT ABS(-5)\n")
+	if got != "5\n" {
+		t.Errorf("ABS(-5): got %q, want %q", got, "5\n")
+	}
+}
+
+func TestNative_SGN_Positive(t *testing.T) {
+	got := runNative(t, "10 PRINT SGN(42)\n")
+	if got != "1\n" {
+		t.Errorf("SGN(42): got %q, want %q", got, "1\n")
+	}
+}
+
+func TestNative_SGN_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT SGN(0)\n")
+	if got != "0\n" {
+		t.Errorf("SGN(0): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_SGN_Negative(t *testing.T) {
+	got := runNative(t, "10 PRINT SGN(-3)\n")
+	if got != "-1\n" {
+		t.Errorf("SGN(-3): got %q, want %q", got, "-1\n")
+	}
+}
+
 // --- allocVar size tests ---
 
 func TestAllocVarSizes(t *testing.T) {
