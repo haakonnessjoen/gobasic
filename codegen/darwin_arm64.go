@@ -85,6 +85,8 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.emitAtnSubroutine()
 	g.rndAddr = g.pos()
 	g.emitRndSubroutine()
+	g.instrAddr = g.pos()
+	g.emitInstrSubroutine()
 
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
@@ -1483,9 +1485,56 @@ func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, l
 		g.emit(encFmovFromGen(D0, XZR)) // D0 = 0.0
 		g.code[noErr] = encCbz(1, X0, g.pos()-noErr)
 	case "INSTR":
-		// INSTR requires runtime string search — not yet implemented
-		fmt.Fprintf(os.Stderr, "codegen: line %d: INSTR not yet supported in codegen\n", lineNum)
-		os.Exit(1)
+		if len(e.Indices) < 2 || len(e.Indices) > 3 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: INSTR requires 2 or 3 arguments\n", lineNum)
+			os.Exit(1)
+		}
+		if len(e.Indices) == 2 {
+			// INSTR(haystack$, needle$): start=0 (0-based internally)
+			// Evaluate haystack → (X9, X10)
+			g.compileStringExpr(e.Indices[0], lineNum)
+			g.emit(encSubImm(1, SP, SP, 16, 0))
+			g.emit(encStrUoff64(X9, SP, 0))
+			g.emit(encStrUoff64(X10, SP, 8))
+			// Evaluate needle → (X9, X10)
+			g.compileStringExpr(e.Indices[1], lineNum)
+			g.emit(encMovReg(1, X3, X9))  // X3 = needle ptr
+			g.emit(encMovReg(1, X4, X10)) // X4 = needle len
+			// Restore haystack
+			g.emit(encLdrUoff64(X1, SP, 0))  // X1 = haystack ptr
+			g.emit(encLdrUoff64(X2, SP, 8))  // X2 = haystack len
+			g.emit(encAddImm(1, SP, SP, 16, 0))
+			g.emit(encMovz(1, X0, 0, 0)) // X0 = start = 0 (0-based)
+		} else {
+			// INSTR(start, haystack$, needle$): start is 1-based
+			// Evaluate start → D0
+			g.compileExpr(e.Indices[0], lineNum)
+			g.emit(encFcvtzs(X0, D0)) // X0 = start (1-based)
+			// Save start
+			g.emit(encSubImm(1, SP, SP, 32, 0))
+			g.emit(encStrUoff64(X0, SP, 16))
+			// Evaluate haystack → (X9, X10)
+			g.compileStringExpr(e.Indices[1], lineNum)
+			g.emit(encStrUoff64(X9, SP, 0))
+			g.emit(encStrUoff64(X10, SP, 8))
+			// Evaluate needle → (X9, X10)
+			g.compileStringExpr(e.Indices[2], lineNum)
+			g.emit(encMovReg(1, X3, X9))  // X3 = needle ptr
+			g.emit(encMovReg(1, X4, X10)) // X4 = needle len
+			// Restore haystack and start
+			g.emit(encLdrUoff64(X1, SP, 0))  // X1 = haystack ptr
+			g.emit(encLdrUoff64(X2, SP, 8))  // X2 = haystack len
+			g.emit(encLdrUoff64(X0, SP, 16)) // X0 = start (1-based)
+			g.emit(encAddImm(1, SP, SP, 32, 0))
+			// Convert from 1-based to 0-based
+			g.emit(encSubsImm(1, X0, X0, 1))
+			// Clamp to 0 if negative
+			g.emit(encMovz(1, X9, 0, 0))
+			g.emit(encCsel(1, X0, X0, X9, COND_GE))
+		}
+		// X0=start(0-based), X1=haystack_ptr, X2=haystack_len, X3=needle_ptr, X4=needle_len
+		g.instrCalls = append(g.instrCalls, g.pos())
+		g.emit(0) // BL instr → D0 = 1-based position (0 if not found)
 	case "SQR":
 		if len(e.Indices) != 1 {
 			fmt.Fprintf(os.Stderr, "codegen: line %d: SQR requires 1 argument\n", lineNum)
@@ -1694,6 +1743,11 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL rnd calls
 	for _, idx := range g.rndCalls {
 		g.code[idx] = encBl(g.rndAddr - idx)
+	}
+
+	// Patch BL instr calls
+	for _, idx := range g.instrCalls {
+		g.code[idx] = encBl(g.instrAddr - idx)
 	}
 
 	// Build binary

@@ -1476,3 +1476,26 @@ func TestNative_VAL_Float(t *testing.T) {
 	}
 }
 
+// --- INSTR ---
+
+func TestNative_INSTR_Found(t *testing.T) {
+	got := runNative(t, "10 PRINT INSTR(\"HELLO WORLD\", \"WORLD\")\n")
+	if got != "7\n" {
+		t.Errorf("INSTR found: got %q, want %q", got, "7\n")
+	}
+}
+
+func TestNative_INSTR_NotFound(t *testing.T) {
+	got := runNative(t, "10 PRINT INSTR(\"HELLO\", \"XYZ\")\n")
+	if got != "0\n" {
+		t.Errorf("INSTR not found: got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_INSTR_WithStart(t *testing.T) {
+	got := runNative(t, "10 PRINT INSTR(2, \"ABCABC\", \"ABC\")\n")
+	if got != "4\n" {
+		t.Errorf("INSTR with start: got %q, want %q", got, "4\n")
+	}
+}
+

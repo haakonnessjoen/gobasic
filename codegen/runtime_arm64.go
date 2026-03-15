@@ -1228,3 +1228,89 @@ func (g *basicARM64Gen) emitRndSubroutine() {
 	g.emit(encStrUoff64(X9, X20, uint32(g.rndState)))
 	g.emit(encB(advanceAddr - g.pos())) // jump to advance
 }
+
+// --- INSTR subroutine ---
+// Input: X0=start (0-based), X1=haystack_ptr, X2=haystack_len, X3=needle_ptr, X4=needle_len
+// Output: D0 = 1-based position (0 if not found)
+// Brute-force scan: for each position i from start to haystack_len-needle_len, compare needle_len bytes
+// Clobbers X0-X4, X9-X15, D0.
+
+func (g *basicARM64Gen) emitInstrSubroutine() {
+	g.emit(encStpPre64(X29, X30, SP, -16))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// If needle_len == 0, return start+1 (match at current position)
+	emptyNeedleBranch := g.pos()
+	g.emit(0) // CBZ X4, .empty_needle
+
+	// If needle_len > haystack_len, return 0 (can't match)
+	g.emit(encCmpReg(1, X4, X2))
+	notFoundBranch1 := g.pos()
+	g.emit(0) // B.GT .not_found
+
+	// X9 = i (outer loop index, starts at X0)
+	g.emit(encMovReg(1, X9, X0))
+	// X10 = haystack_len - needle_len + 1 (upper bound, exclusive)
+	g.emit(encSubReg(1, X10, X2, X4))
+	g.emit(encAddImm(1, X10, X10, 1, 0))
+
+	// .outer_loop:
+	outerLoop := g.pos()
+	// If i >= upper bound, not found
+	g.emit(encCmpReg(1, X9, X10))
+	notFoundBranch2 := g.pos()
+	g.emit(0) // B.GE .not_found
+
+	// Compare needle_len bytes at haystack[i..] with needle[0..]
+	// X11 = j (inner loop index)
+	g.emit(encMovz(1, X11, 0, 0))
+
+	// .inner_loop:
+	innerLoop := g.pos()
+	// If j >= needle_len, we have a match
+	g.emit(encCmpReg(1, X11, X4))
+	matchBranch := g.pos()
+	g.emit(0) // B.GE .match
+
+	// Load haystack[i+j] and needle[j]
+	g.emit(encAddReg(1, X12, X9, X11))   // X12 = i + j
+	g.emit(encLdrbReg(X13, X1, X12))     // X13 = haystack[i+j]
+	g.emit(encLdrbReg(X14, X3, X11))     // X14 = needle[j]
+	g.emit(encCmpReg(0, X13, X14))       // compare bytes
+	mismatchBranch := g.pos()
+	g.emit(0) // B.NE .mismatch
+
+	// Bytes match, advance j
+	g.emit(encAddImm(1, X11, X11, 1, 0))
+	g.emit(encB(innerLoop - g.pos()))
+
+	// .mismatch: advance i, try next position
+	mismatchAddr := g.pos()
+	g.code[mismatchBranch] = encBcond(COND_NE, mismatchAddr-mismatchBranch)
+	g.emit(encAddImm(1, X9, X9, 1, 0))
+	g.emit(encB(outerLoop - g.pos()))
+
+	// .match: found at position i (0-based), return i+1 (1-based)
+	matchAddr := g.pos()
+	g.code[matchBranch] = encBcond(COND_GE, matchAddr-matchBranch)
+	g.emit(encAddImm(1, X9, X9, 1, 0)) // 1-based
+	g.emit(encScvtf(D0, X9))
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+
+	// .not_found: return 0
+	notFoundAddr := g.pos()
+	g.code[notFoundBranch1] = encBcond(COND_GT, notFoundAddr-notFoundBranch1)
+	g.code[notFoundBranch2] = encBcond(COND_GE, notFoundAddr-notFoundBranch2)
+	g.emit(encFmovFromGen(D0, XZR)) // D0 = 0.0
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+
+	// .empty_needle: needle is empty, return start+1
+	emptyNeedleAddr := g.pos()
+	g.code[emptyNeedleBranch] = encCbz(1, X4, emptyNeedleAddr-emptyNeedleBranch)
+	g.emit(encAddImm(1, X0, X0, 1, 0)) // 1-based
+	g.emit(encScvtf(D0, X0))
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+}
