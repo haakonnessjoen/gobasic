@@ -1636,3 +1636,37 @@ func TestNative_DefFn_Shadow(t *testing.T) {
 	}
 }
 
+// --- PRINT USING ---
+
+func TestNative_PrintUsing_Numeric(t *testing.T) {
+	src := "10 PRINT USING \"###.##\"; 3.14\n"
+	got := runNative(t, src)
+	if !strings.Contains(got, "3.14") {
+		t.Errorf("PRINT USING numeric: got %q, should contain 3.14", got)
+	}
+}
+
+func TestNative_PrintUsing_String_Bang(t *testing.T) {
+	src := "10 PRINT USING \"!\"; \"Hello\"\n"
+	got := runNative(t, src)
+	if got != "H\n" {
+		t.Errorf("PRINT USING !: got %q, want %q", got, "H\n")
+	}
+}
+
+func TestNative_PrintUsing_String_Amp(t *testing.T) {
+	src := "10 PRINT USING \"&\"; \"Hello\"\n"
+	got := runNative(t, src)
+	if got != "Hello\n" {
+		t.Errorf("PRINT USING &: got %q, want %q", got, "Hello\n")
+	}
+}
+
+func TestNative_PrintUsing_Multi(t *testing.T) {
+	src := "10 PRINT USING \"##\"; 1, 2, 3\n"
+	got := runNative(t, src)
+	if !strings.Contains(got, "1") && !strings.Contains(got, "2") && !strings.Contains(got, "3") {
+		t.Errorf("PRINT USING multi: got %q", got)
+	}
+}
+

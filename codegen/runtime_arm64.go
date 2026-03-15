@@ -1501,3 +1501,417 @@ func (g *basicARM64Gen) emitSprintnumSubroutine() {
 	g.emit(encLdpPost64(X29, X30, SP, 96))
 	g.emit(encRet())
 }
+
+// --- Printusing subroutine ---
+// Input: X0 = type (0=numeric, 1=string)
+//        D0 = numeric value (if X0=0)
+//        X11 = string ptr, X12 = string len (if X0=1)
+//        X9 = format ptr, X10 = format remaining len
+// Output: X9 = updated format ptr, X10 = updated format len (past consumed chars)
+// Writes formatted output to stdout.
+// Clobbers X0-X5, X9-X15, D0-D4.
+//
+// Format scanning logic:
+//   - '#' starts a numeric field: count consecutive '#' and optional '.###'
+//   - '!' = first char of string
+//   - '&' = entire string
+//   - Other chars are printed as literal prefixes before the field
+//
+// Stack frame: STP X29,X30,[SP,#-128]! — 128 bytes for formatting buffer + saved regs.
+
+func (g *basicARM64Gen) emitPrintusingSubroutine() {
+	g.emit(encStpPre64(X29, X30, SP, -128))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Save inputs to known stack slots:
+	// [SP+16] = X0 (type)
+	// [SP+24] = X11 (string ptr)
+	// [SP+32] = X12 (string len)
+	// D0 stays in D0 (or we save it)
+	g.emit(encStrUoff64(X0, SP, 16))
+	g.emit(encStrUoff64(X11, SP, 24))
+	g.emit(encStrUoff64(X12, SP, 32))
+	g.emit(encStrFpUoff(D0, SP, 40)) // save numeric value
+
+	// Scan format string for literal prefix (non-format chars) and the format field
+	// X9 = current format ptr, X10 = remaining length
+	// First, skip/print any literal characters before the format field
+
+	// .scan_loop: look at current char in format
+	scanLoop := g.pos()
+	emptyBranch := g.pos()
+	g.emit(0) // CBZ X10, .format_exhausted
+
+	g.emit(encLdrb(X13, X9, 0)) // X13 = current format char
+
+	// Check if it's a format character
+	g.emit(encCmpImm(0, X13, '#'))
+	isHashBranch := g.pos()
+	g.emit(0) // B.EQ .found_numeric_field
+
+	g.emit(encCmpImm(0, X13, '!'))
+	isBangBranch := g.pos()
+	g.emit(0) // B.EQ .found_string_bang
+
+	g.emit(encCmpImm(0, X13, '&'))
+	isAmpBranch := g.pos()
+	g.emit(0) // B.EQ .found_string_amp
+
+	// Not a format char — print it as literal
+	// write(1, X9, 1)
+	g.emit(encMovz(0, X0, 1, 0))    // stdout
+	g.emit(encMovReg(1, X1, X9))     // ptr
+	g.emit(encMovz(0, X2, 1, 0))    // len = 1
+	g.emit(encMovz(0, X16, 4, 0))   // write syscall
+	g.emit(encSvc(0x80))
+	// Advance format
+	g.emit(encAddImm(1, X9, X9, 1, 0))
+	g.emit(encSubImm(1, X10, X10, 1, 0))
+	g.emit(encB(scanLoop - g.pos()))
+
+	// .format_exhausted: nothing consumed, just return
+	formatExhaustedAddr := g.pos()
+	g.code[emptyBranch] = encCbz(1, X10, formatExhaustedAddr-emptyBranch)
+	g.emit(encLdpPost64(X29, X30, SP, 128))
+	g.emit(encRet())
+
+	// .found_string_bang: '!' — print first char of string
+	foundBangAddr := g.pos()
+	g.code[isBangBranch] = encBcond(COND_EQ, foundBangAddr-isBangBranch)
+	// Advance format past '!'
+	g.emit(encAddImm(1, X9, X9, 1, 0))
+	g.emit(encSubImm(1, X10, X10, 1, 0))
+	// Load string ptr/len
+	g.emit(encLdrUoff64(X11, SP, 24))
+	g.emit(encLdrUoff64(X12, SP, 32))
+	// If string empty, print space
+	bangNotEmptyBranch := g.pos()
+	g.emit(0) // CBNZ X12, .bang_has_char
+	// Print space
+	g.emit(encMovz(0, X13, ' ', 0))
+	g.emit(encStrb(X13, SP, 48))
+	g.emit(encMovz(0, X0, 1, 0))
+	g.emit(encAddImm(1, X1, SP, 48, 0))
+	g.emit(encMovz(0, X2, 1, 0))
+	g.emit(encMovz(0, X16, 4, 0))
+	g.emit(encSvc(0x80))
+	bangDoneBranch := g.pos()
+	g.emit(0) // B .bang_done
+	// .bang_has_char: print first byte of string
+	bangHasCharAddr := g.pos()
+	g.code[bangNotEmptyBranch] = encCbnz(1, X12, bangHasCharAddr-bangNotEmptyBranch)
+	g.emit(encMovz(0, X0, 1, 0))
+	g.emit(encMovReg(1, X1, X11))
+	g.emit(encMovz(0, X2, 1, 0))
+	g.emit(encMovz(0, X16, 4, 0))
+	g.emit(encSvc(0x80))
+	// .bang_done:
+	bangDoneAddr := g.pos()
+	g.code[bangDoneBranch] = encB(bangDoneAddr - bangDoneBranch)
+	// Return updated format
+	g.emit(encLdpPost64(X29, X30, SP, 128))
+	g.emit(encRet())
+
+	// .found_string_amp: '&' — print entire string
+	foundAmpAddr := g.pos()
+	g.code[isAmpBranch] = encBcond(COND_EQ, foundAmpAddr-isAmpBranch)
+	// Advance format past '&'
+	g.emit(encAddImm(1, X9, X9, 1, 0))
+	g.emit(encSubImm(1, X10, X10, 1, 0))
+	// Load string ptr/len
+	g.emit(encLdrUoff64(X11, SP, 24))
+	g.emit(encLdrUoff64(X12, SP, 32))
+	// write(1, X11, X12)
+	g.emit(encMovz(0, X0, 1, 0))
+	g.emit(encMovReg(1, X1, X11))
+	g.emit(encMovReg(1, X2, X12))
+	g.emit(encMovz(0, X16, 4, 0))
+	g.emit(encSvc(0x80))
+	g.emit(encLdpPost64(X29, X30, SP, 128))
+	g.emit(encRet())
+
+	// .found_numeric_field: '#' — count '#' characters and optional '.' + more '#'
+	foundNumericAddr := g.pos()
+	g.code[isHashBranch] = encBcond(COND_EQ, foundNumericAddr-isHashBranch)
+
+	// X3 = digits before decimal, X4 = digits after decimal, X5 = has_decimal flag
+	g.emit(encMovz(1, X3, 0, 0))  // digits before
+	g.emit(encMovz(1, X4, 0, 0))  // digits after
+	g.emit(encMovz(1, X5, 0, 0))  // has_decimal = false
+
+	// Count leading '#'s
+	countHashLoop := g.pos()
+	countHashEmptyBranch := g.pos()
+	g.emit(0) // CBZ X10, .count_done
+	g.emit(encLdrb(X13, X9, 0))
+	g.emit(encCmpImm(0, X13, '#'))
+	countHashNotHash := g.pos()
+	g.emit(0) // B.NE .check_dot
+	g.emit(encAddImm(1, X3, X3, 1, 0))
+	g.emit(encAddImm(1, X9, X9, 1, 0))
+	g.emit(encSubImm(1, X10, X10, 1, 0))
+	g.emit(encB(countHashLoop - g.pos()))
+
+	// .check_dot: is it '.'?
+	checkDotAddr := g.pos()
+	g.code[countHashNotHash] = encBcond(COND_NE, checkDotAddr-countHashNotHash)
+	g.emit(encCmpImm(0, X13, '.'))
+	notDotBranch := g.pos()
+	g.emit(0) // B.NE .count_done
+	// It's '.': set flag, advance, count trailing '#'s
+	g.emit(encMovz(1, X5, 1, 0))
+	g.emit(encAddImm(1, X9, X9, 1, 0))
+	g.emit(encSubImm(1, X10, X10, 1, 0))
+
+	countDecHashLoop := g.pos()
+	countDecEmptyBranch := g.pos()
+	g.emit(0) // CBZ X10, .count_done
+	g.emit(encLdrb(X13, X9, 0))
+	g.emit(encCmpImm(0, X13, '#'))
+	countDecNotHash := g.pos()
+	g.emit(0) // B.NE .count_done
+	g.emit(encAddImm(1, X4, X4, 1, 0))
+	g.emit(encAddImm(1, X9, X9, 1, 0))
+	g.emit(encSubImm(1, X10, X10, 1, 0))
+	g.emit(encB(countDecHashLoop - g.pos()))
+
+	// .count_done: X3=digits before, X4=digits after, X5=has_decimal
+	// Format: total field width = X3 + (X5 ? 1 + X4 : 0)
+	countDoneAddr := g.pos()
+	g.code[countHashEmptyBranch] = encCbz(1, X10, countDoneAddr-countHashEmptyBranch)
+	g.code[notDotBranch] = encBcond(COND_NE, countDoneAddr-notDotBranch)
+	g.code[countDecEmptyBranch] = encCbz(1, X10, countDoneAddr-countDecEmptyBranch)
+	g.code[countDecNotHash] = encBcond(COND_NE, countDoneAddr-countDecNotHash)
+
+	// Save X9, X10 (updated format position) to stack
+	g.emit(encStrUoff64(X9, SP, 56))
+	g.emit(encStrUoff64(X10, SP, 64))
+
+	// Now format the number: D0 = value, X3 = int_digits, X4 = dec_digits, X5 = has_decimal
+	// Load the numeric value
+	g.emit(encLdrFpUoff(D0, SP, 40))
+
+	// Strategy: use a stack buffer at [SP+72] to build the formatted string
+	// X15 = output buffer pointer
+	g.emit(encAddImm(1, X15, SP, 72, 0))
+
+	// Handle sign: if negative, negate and mark
+	g.emit(encFmovToGen(X13, D0))
+	notNegBranch := g.pos()
+	g.emit(0) // TBZ X13, #63, .not_neg
+	g.emit(encFneg(D0, D0))
+	notNegAddr := g.pos()
+	g.code[notNegBranch] = encTbz(X13, 63, notNegAddr-notNegBranch)
+
+	// Round D0 to X4 decimal places: multiply by 10^X4, round, divide
+	// Build multiplier: 10^X4
+	// Save X3, X4, X5 to stack
+	g.emit(encStrUoff64(X3, SP, 48)) // reuse slot
+	// Build 10^X4 in D1
+	oneOff := g.addFloat64(1.0)
+	tenOff := g.addFloat64(10.0)
+	g.emit(encLdrFpUoff(D1, X19, uint32(oneOff))) // D1 = 1.0
+	g.emit(encLdrFpUoff(D2, X19, uint32(tenOff))) // D2 = 10.0
+	g.emit(encMovReg(1, X13, X4)) // X13 = dec_digits counter
+	mulLoop := g.pos()
+	mulDoneBranch := g.pos()
+	g.emit(0) // CBZ X13, .mul_done
+	g.emit(encFmul(D1, D1, D2)) // D1 *= 10
+	g.emit(encSubImm(1, X13, X13, 1, 0))
+	g.emit(encB(mulLoop - g.pos()))
+	mulDoneAddr := g.pos()
+	g.code[mulDoneBranch] = encCbz(1, X13, mulDoneAddr-mulDoneBranch)
+
+	// D0 = round(D0 * D1) / D1
+	g.emit(encFmul(D0, D0, D1))    // D0 = val * 10^dec
+	g.emit(encFrintn(D0, D0))       // D0 = round(val * 10^dec)
+	// Now we need integer part and fractional part
+	// D3 = D0 / D1 = rounded value
+	g.emit(encFdiv(D3, D0, D1))     // D3 = rounded value
+	// Integer part: FCVTZS X13, D3
+	g.emit(encFcvtzs(X13, D3))      // X13 = integer part (can be negative if was neg — but we negated)
+
+	// Fractional part: D0 = D0 - int(D0/D1)*D1 = D0 - X13*D1
+	g.emit(encScvtf(D4, X13))
+	g.emit(encFmul(D4, D4, D1))
+	g.emit(encFsub(D0, D0, D4))     // D0 = fractional_scaled (integer)
+	g.emit(encFcvtzs(X14, D0))      // X14 = fractional digits as integer
+	// Make sure X14 is positive (rounding edge case)
+	g.emit(encFmovToGen(X0, D0))
+	absNotNegBranch := g.pos()
+	g.emit(0) // TBZ X0, #63, .abs_ok
+	g.emit(encSubReg(1, X14, XZR, X14))
+	absOkAddr := g.pos()
+	g.code[absNotNegBranch] = encTbz(X0, 63, absOkAddr-absNotNegBranch)
+
+	// Now X13 = integer part (positive), X14 = fractional digits as int
+	// Format integer part into buffer (right-justified in X3 positions)
+	// Also need sign handling: check if original was negative
+	g.emit(encLdrFpUoff(D0, SP, 40)) // reload original value
+	g.emit(encFmovToGen(X0, D0))
+	g.emit(encLdrUoff64(X3, SP, 48)) // restore X3
+
+	// Build integer digits reversed into [SP+108..SP+127] (scratch)
+	g.emit(encAddImm(1, X1, SP, 108, 0)) // scratch buffer
+	g.emit(encMovz(1, X2, 0, 0))          // digit count
+	g.emit(encMovz(1, X15, 10, 0))        // divisor
+
+	intDigitLoop := g.pos()
+	intDigitDoneBranch := g.pos()
+	g.emit(0) // CBZ X13, .int_zero
+	g.emit(encUdiv(1, X11, X13, X15))          // X11 = quotient
+	g.emit(encMsub(1, X12, X11, X15, X13))     // X12 = remainder
+	g.emit(encAddImm(0, X12, X12, '0', 0))     // ASCII digit
+	g.emit(encAddReg(1, X0, X1, X2))           // scratch[count]
+	g.emit(encStrb(X12, X0, 0))
+	g.emit(encAddImm(1, X2, X2, 1, 0))
+	g.emit(encMovReg(1, X13, X11))
+	g.emit(encB(intDigitLoop - g.pos()))
+
+	intZeroAddr := g.pos()
+	g.code[intDigitDoneBranch] = encCbz(1, X13, intZeroAddr-intDigitDoneBranch)
+	// If count == 0, write one '0'
+	noDigitsBranch := g.pos()
+	g.emit(0) // CBNZ X2, .has_digits
+	g.emit(encMovz(0, X12, '0', 0))
+	g.emit(encStrb(X12, X1, 0))
+	g.emit(encMovz(1, X2, 1, 0))
+	hasDigitsAddr := g.pos()
+	g.code[noDigitsBranch] = encCbnz(1, X2, hasDigitsAddr-noDigitsBranch)
+
+	// Now X2 = digit count of integer part
+	// Check if sign needed: reload saved original D0 sign bit
+	g.emit(encLdrFpUoff(D0, SP, 40))
+	g.emit(encFmovToGen(X0, D0))
+
+	// Write to output buffer [SP+72]: spaces to fill, then sign, then reversed digits
+	g.emit(encAddImm(1, X15, SP, 72, 0)) // output buffer
+
+	// Total int field = X3 positions. We need (X3 - X2 - signNeeded) spaces
+	// signNeeded = 1 if bit 63 of X0 set, else 0
+	g.emit(encLsr(1, X11, X0, 63))  // X11 = 0 or 1
+	g.emit(encFcmpZero(D0))
+	// If D0 == 0.0, force sign to 0 (no sign for zero)
+	zeroSignBranch := g.pos()
+	g.emit(0) // B.NE .keep_sign
+	g.emit(encMovz(1, X11, 0, 0))
+	keepSignAddr := g.pos()
+	g.code[zeroSignBranch] = encBcond(COND_NE, keepSignAddr-zeroSignBranch)
+
+	// X12 = X3 - X2 - X11 = number of spaces
+	g.emit(encSubReg(1, X12, X3, X2))
+	g.emit(encSubReg(1, X12, X12, X11))
+	// Clamp to 0 if negative
+	g.emit(encMovz(1, X13, 0, 0))
+	g.emit(encCmpReg(1, X12, X13))
+	g.emit(encCsel(1, X12, X12, X13, COND_GE))
+
+	// Write X12 spaces
+	spaceLoop := g.pos()
+	spacesDoneBranch := g.pos()
+	g.emit(0) // CBZ X12, .spaces_done
+	g.emit(encMovz(0, X13, ' ', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encSubImm(1, X12, X12, 1, 0))
+	g.emit(encB(spaceLoop - g.pos()))
+	spacesDoneAddr := g.pos()
+	g.code[spacesDoneBranch] = encCbz(1, X12, spacesDoneAddr-spacesDoneBranch)
+
+	// Write sign if needed
+	noSignBranch := g.pos()
+	g.emit(0) // CBZ X11, .no_sign
+	g.emit(encMovz(0, X13, '-', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	noSignAddr := g.pos()
+	g.code[noSignBranch] = encCbz(1, X11, noSignAddr-noSignBranch)
+
+	// Write reversed integer digits forward: X2 digits from [X1+X2-1] down to [X1+0]
+	g.emit(encSubImm(1, X13, X2, 1, 0)) // X13 = index from end
+	revLoop := g.pos()
+	revCheckBranch := g.pos()
+	g.emit(0) // TBNZ X13, #63, .rev_done (negative means done)
+	g.emit(encAddImm(1, X1, SP, 108, 0))
+	g.emit(encAddReg(1, X0, X1, X13))
+	g.emit(encLdrb(X12, X0, 0))
+	g.emit(encStrb(X12, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encSubsImm(1, X13, X13, 1))
+	g.emit(encB(revLoop - g.pos()))
+	revDoneAddr := g.pos()
+	g.code[revCheckBranch] = encTbnz(X13, 63, revDoneAddr-revCheckBranch)
+
+	// If has_decimal (X5), write '.' and fractional digits
+	noDecBranch := g.pos()
+	g.emit(0) // CBZ X5, .no_decimal
+	g.emit(encMovz(0, X13, '.', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+
+	// Write X4 fractional digits from X14
+	// X14 = fractional as integer, X4 = number of digits
+	// We need to write X4 digits, left-padded with zeros
+	// Build digits reversed, then reverse
+	g.emit(encAddImm(1, X1, SP, 100, 0)) // scratch2 for frac digits
+	g.emit(encMovz(1, X2, 0, 0))          // count
+	g.emit(encMovz(1, X11, 10, 0))        // divisor
+	fracDigitLoop := g.pos()
+	fracDigitDone := g.pos()
+	g.emit(0) // CBZ X14, .frac_pad
+	g.emit(encUdiv(1, X12, X14, X11))
+	g.emit(encMsub(1, X13, X12, X11, X14))
+	g.emit(encAddImm(0, X13, X13, '0', 0))
+	g.emit(encAddReg(1, X0, X1, X2))
+	g.emit(encStrb(X13, X0, 0))
+	g.emit(encAddImm(1, X2, X2, 1, 0))
+	g.emit(encMovReg(1, X14, X12))
+	g.emit(encB(fracDigitLoop - g.pos()))
+	fracPadAddr := g.pos()
+	g.code[fracDigitDone] = encCbz(1, X14, fracPadAddr-fracDigitDone)
+
+	// Pad with leading zeros: write (X4 - X2) zeros, then X2 digits reversed
+	g.emit(encSubReg(1, X13, X4, X2)) // zeros needed
+	zeroPadLoop := g.pos()
+	zeroPadDone := g.pos()
+	g.emit(0) // CBZ X13, .zeros_done
+	g.emit(encMovz(0, X12, '0', 0))
+	g.emit(encStrb(X12, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encSubImm(1, X13, X13, 1, 0))
+	g.emit(encB(zeroPadLoop - g.pos()))
+	zerosDoneAddr := g.pos()
+	g.code[zeroPadDone] = encCbz(1, X13, zerosDoneAddr-zeroPadDone)
+
+	// Write frac digits reversed
+	g.emit(encSubImm(1, X13, X2, 1, 0))
+	fracRevLoop := g.pos()
+	fracRevDone := g.pos()
+	g.emit(0) // TBNZ X13, #63, .frac_rev_done
+	g.emit(encAddImm(1, X1, SP, 100, 0))
+	g.emit(encAddReg(1, X0, X1, X13))
+	g.emit(encLdrb(X12, X0, 0))
+	g.emit(encStrb(X12, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encSubsImm(1, X13, X13, 1))
+	g.emit(encB(fracRevLoop - g.pos()))
+	fracRevDoneAddr := g.pos()
+	g.code[fracRevDone] = encTbnz(X13, 63, fracRevDoneAddr-fracRevDone)
+
+	// .no_decimal:
+	noDecAddr := g.pos()
+	g.code[noDecBranch] = encCbz(1, X5, noDecAddr-noDecBranch)
+
+	// Write the buffer to stdout: write(1, SP+72, X15 - (SP+72))
+	g.emit(encAddImm(1, X1, SP, 72, 0))
+	g.emit(encSubReg(1, X2, X15, X1)) // length
+	g.emit(encMovz(0, X0, 1, 0))      // stdout
+	g.emit(encMovz(0, X16, 4, 0))     // write syscall
+	g.emit(encSvc(0x80))
+
+	// Restore format position
+	g.emit(encLdrUoff64(X9, SP, 56))
+	g.emit(encLdrUoff64(X10, SP, 64))
+	g.emit(encLdpPost64(X29, X30, SP, 128))
+	g.emit(encRet())
+}

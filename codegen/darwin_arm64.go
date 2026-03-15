@@ -90,6 +90,8 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.emitInstrSubroutine()
 	g.sprintnumAddr = g.pos()
 	g.emitSprintnumSubroutine()
+	g.printusingAddr = g.pos()
+	g.emitPrintusingSubroutine()
 
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
@@ -2024,12 +2026,60 @@ func (g *basicARM64Gen) compileDefFnCall(e *parser.ArrayAccessExpression, lineNu
 	g.emit(encAddImm(1, SP, SP, uint32(16+frameSize), 0))
 }
 
-// --- PRINT USING (stub, implemented later) ---
+// --- PRINT USING ---
 
 func (g *basicARM64Gen) compilePrintUsing(s *parser.PrintUsingStatement, lineNum int) {
-	// Stub — will be implemented in Task 16
-	fmt.Fprintf(os.Stderr, "codegen: line %d: PRINT USING not yet implemented\n", lineNum)
-	os.Exit(1)
+	// Evaluate format string → (X9, X10)
+	g.compileStringExpr(s.Format, lineNum)
+	// Save original format and current position to stack:
+	// [SP+0]  = fmt_ptr (original)
+	// [SP+8]  = fmt_len (original)
+	// [SP+16] = cur_ptr (advances through format)
+	// [SP+24] = cur_len (remaining format length)
+	g.emit(encSubImm(1, SP, SP, 32, 0))
+	g.emit(encStrUoff64(X9, SP, 0))   // original ptr
+	g.emit(encStrUoff64(X10, SP, 8))  // original len
+	g.emit(encStrUoff64(X9, SP, 16))  // current ptr
+	g.emit(encStrUoff64(X10, SP, 24)) // current len
+
+	for _, item := range s.Items {
+		if isStringExpr(item) {
+			// String item: evaluate to (X9, X10), move to X11/X12, set X0=1
+			g.compileStringExpr(item, lineNum)
+			g.emit(encMovReg(1, X11, X9))  // X11 = string ptr
+			g.emit(encMovReg(1, X12, X10)) // X12 = string len
+			g.emit(encMovz(1, X0, 1, 0))  // X0 = 1 (string)
+		} else {
+			// Numeric item: evaluate to D0, set X0=0
+			g.compileExpr(item, lineNum)
+			g.emit(encMovz(1, X0, 0, 0)) // X0 = 0 (numeric)
+		}
+		// Load current format position from stack
+		g.emit(encLdrUoff64(X9, SP, 16))
+		g.emit(encLdrUoff64(X10, SP, 24))
+
+		// If format exhausted, wrap around to beginning
+		wrapBranch := g.pos()
+		g.emit(0) // CBNZ X10, .have_format
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encLdrUoff64(X10, SP, 8))
+		wrapAddr := g.pos()
+		g.code[wrapBranch] = encCbnz(1, X10, wrapAddr-wrapBranch)
+
+		// BL printusing
+		g.printusingCalls = append(g.printusingCalls, g.pos())
+		g.emit(0) // placeholder
+
+		// Save updated format position back
+		g.emit(encStrUoff64(X9, SP, 16))
+		g.emit(encStrUoff64(X10, SP, 24))
+	}
+
+	g.emit(encAddImm(1, SP, SP, 32, 0)) // pop format frame
+
+	if !s.TrailingSemicolon {
+		g.emitWriteString("\n")
+	}
 }
 
 // --- Mach-O output ---
@@ -2151,6 +2201,11 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL sprintnum calls
 	for _, idx := range g.sprintnumCalls {
 		g.code[idx] = encBl(g.sprintnumAddr - idx)
+	}
+
+	// Patch BL printusing calls
+	for _, idx := range g.printusingCalls {
+		g.code[idx] = encBl(g.printusingAddr - idx)
 	}
 
 	// Build binary
