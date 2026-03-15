@@ -104,6 +104,10 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.printusingAddr = g.pos()
 	g.emitPrintusingSubroutine()
 
+	// Emit error dispatch subroutine
+	g.errorDispatchAddr = g.pos()
+	g.emitErrorDispatchSubroutine()
+
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
 		target, ok := g.lineAddr[patch.targetLine]
@@ -114,6 +118,16 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 		g.code[patch.instrIdx] = encB(offset)
 	}
 
+	// Patch ON ERROR GOTO forward references
+	for _, patch := range g.onErrorPatches {
+		target, ok := g.lineAddr[patch.targetLine]
+		if !ok {
+			return fmt.Errorf("line %d: ON ERROR GOTO target line %d not found", patch.sourceLine, patch.targetLine)
+		}
+		byteOff := (target - patch.adrIdx) * 4
+		g.code[patch.adrIdx] = encAdr(X9, byteOff)
+	}
+
 	return g.writeMachO(outpath)
 }
 
@@ -121,6 +135,12 @@ type gotoPatch struct {
 	instrIdx   int
 	targetLine int
 	sourceLine int
+}
+
+type onErrorPatch struct {
+	adrIdx     int // instruction index of ADR placeholder
+	targetLine int // target BASIC line number
+	sourceLine int // source BASIC line number for error reporting
 }
 
 type stringRef struct {
@@ -204,6 +224,18 @@ type basicARM64Gen struct {
 	// PRINT USING
 	printusingAddr  int
 	printusingCalls []int
+
+	// Error handling (ON ERROR GOTO, RESUME, ERROR, ERR/ERL)
+	errorTarget    int // heap offset: instruction address of error handler (0=disabled)
+	errCode        int // heap offset: ERR variable (error code)
+	errLine        int // heap offset: ERL variable (error line number)
+	resumeAddr     int // heap offset: address for RESUME (retry)
+	resumeNextAddr int // heap offset: address for RESUME NEXT
+
+	errorDispatchAddr  int   // instruction index of error dispatch subroutine
+	errorDispatchCalls []int // instruction indices of BL error_dispatch placeholders
+
+	onErrorPatches []onErrorPatch // forward-reference patches for ON ERROR GOTO
 
 	// DIM arrays
 	arrays     map[string]arrayInfo
@@ -332,6 +364,7 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.addString("? ")
 	g.addString("?Redo from start\n")
 	g.addString("?? ")
+	g.addString("?Unhandled error\n")
 	// Allocate heap space for RND state
 	g.rndState = g.nextVar
 	g.nextVar += 8
@@ -339,6 +372,17 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.nextVar += 8
 	// Allocate heap space for DATA read pointer
 	g.dataPtr = g.nextVar
+	g.nextVar += 8
+	// Allocate heap space for error handling
+	g.errorTarget = g.nextVar
+	g.nextVar += 8
+	g.errCode = g.nextVar
+	g.nextVar += 8
+	g.errLine = g.nextVar
+	g.nextVar += 8
+	g.resumeAddr = g.nextVar
+	g.nextVar += 8
+	g.resumeNextAddr = g.nextVar
 	g.nextVar += 8
 
 	for _, line := range program.Lines {
@@ -517,6 +561,12 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 		g.collectFromExpr(s.Value)
 	case *parser.OptionBaseStatement:
 		g.optionBase = s.Base
+	case *parser.OnErrorGotoStatement:
+		// nothing to collect
+	case *parser.ErrorStatement:
+		g.collectFromExpr(s.Code)
+	case *parser.ResumeStatement:
+		// nothing to collect
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
@@ -547,7 +597,9 @@ func (g *basicARM64Gen) collectFromExpr(expr parser.Expression) {
 	case *parser.StringLiteral:
 		g.addString(e.Value)
 	case *parser.VariableExpression:
-		g.allocVar(e.Name)
+		if e.Name != "ERR" && e.Name != "ERL" {
+			g.allocVar(e.Name)
+		}
 	case *parser.BinaryExpression:
 		g.collectFromExpr(e.Left)
 		g.collectFromExpr(e.Right)
@@ -648,6 +700,12 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.compileArrayAssign(s, lineNum)
 	case *parser.OptionBaseStatement:
 		// no-op — processed in pass 1
+	case *parser.OnErrorGotoStatement:
+		g.compileOnErrorGoto(s, lineNum)
+	case *parser.ErrorStatement:
+		g.compileError(s, lineNum)
+	case *parser.ResumeStatement:
+		g.compileResume(s, lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported statement type %T\n", lineNum, stmt)
 		os.Exit(1)
@@ -1253,6 +1311,16 @@ func (g *basicARM64Gen) compileExpr(expr parser.Expression, lineNum int) {
 		os.Exit(1)
 
 	case *parser.VariableExpression:
+		if e.Name == "ERR" {
+			g.emit(encLdrUoff64(X9, X20, uint32(g.errCode)))
+			g.emit(encScvtf(D0, X9))
+			return
+		}
+		if e.Name == "ERL" {
+			g.emit(encLdrUoff64(X9, X20, uint32(g.errLine)))
+			g.emit(encScvtf(D0, X9))
+			return
+		}
 		off := g.vars[e.Name]
 		// LDR D0, [X20, #off]
 		g.emit(encLdrFpUoff(D0, X20, uint32(off)))
@@ -2319,6 +2387,78 @@ func (g *basicARM64Gen) compileDefFnCall(e *parser.ArrayAccessExpression, lineNu
 	g.emit(encAddImm(1, SP, SP, uint32(16+frameSize), 0))
 }
 
+// --- ON ERROR GOTO / ERROR / RESUME ---
+
+func (g *basicARM64Gen) compileOnErrorGoto(s *parser.OnErrorGotoStatement, lineNum int) {
+	if s.Target == 0 {
+		// ON ERROR GOTO 0: disable error handler — store 0
+		g.emit(encStrUoff64(XZR, X20, uint32(g.errorTarget)))
+	} else {
+		// Store the instruction address of the target line into errorTarget.
+		// Use ADR X9, <target> to compute the absolute address at runtime.
+		if addr, ok := g.lineAddr[s.Target]; ok {
+			adrIdx := g.pos()
+			g.emit(0) // placeholder ADR X9, target
+			byteOff := (addr - adrIdx) * 4
+			g.code[adrIdx] = encAdr(X9, byteOff)
+		} else {
+			// Forward reference — patch after all lines are compiled
+			adrIdx := g.pos()
+			g.emit(0) // placeholder ADR X9
+			g.onErrorPatches = append(g.onErrorPatches, onErrorPatch{adrIdx, s.Target, lineNum})
+		}
+		g.emit(encStrUoff64(X9, X20, uint32(g.errorTarget)))
+	}
+}
+
+func (g *basicARM64Gen) compileError(s *parser.ErrorStatement, lineNum int) {
+	// Evaluate error code → D0 → X0
+	g.compileExpr(s.Code, lineNum)
+	g.emit(encFcvtzs(X0, D0)) // X0 = error code
+
+	// X1 = line number (compile-time constant)
+	emitMovImm(&g.code, 1, X1, uint64(lineNum))
+
+	// ADR X2, <this line start> — for RESUME (retry from start of this line)
+	lineStart := g.lineAddr[lineNum]
+	adrResumeIdx := g.pos()
+	g.emit(0) // placeholder ADR X2
+	byteOff := (lineStart - adrResumeIdx) * 4
+	g.code[adrResumeIdx] = encAdr(X2, byteOff)
+
+	// ADR X3, <after BL> — for RESUME NEXT
+	adrNextIdx := g.pos()
+	g.emit(0) // placeholder ADR X3
+
+	// BL error_dispatch
+	g.errorDispatchCalls = append(g.errorDispatchCalls, g.pos())
+	g.emit(0) // placeholder BL error_dispatch
+
+	// Patch ADR X3 to point here (after the BL)
+	afterBL := g.pos()
+	g.code[adrNextIdx] = encAdr(X3, (afterBL-adrNextIdx)*4)
+}
+
+func (g *basicARM64Gen) compileResume(s *parser.ResumeStatement, lineNum int) {
+	if s.Next {
+		// RESUME NEXT: load resumeNextAddr, BR
+		g.emit(encLdrUoff64(X9, X20, uint32(g.resumeNextAddr)))
+		g.emit(encBr(X9))
+	} else if s.Target > 0 {
+		// RESUME <line>: compile-time jump to specific line
+		if addr, ok := g.lineAddr[s.Target]; ok {
+			g.emit(encB(addr - g.pos()))
+		} else {
+			g.patches = append(g.patches, gotoPatch{g.pos(), s.Target, lineNum})
+			g.emit(0)
+		}
+	} else {
+		// RESUME (retry): load resumeAddr, BR
+		g.emit(encLdrUoff64(X9, X20, uint32(g.resumeAddr)))
+		g.emit(encBr(X9))
+	}
+}
+
 // --- PRINT USING ---
 
 func (g *basicARM64Gen) compilePrintUsing(s *parser.PrintUsingStatement, lineNum int) {
@@ -2499,6 +2639,11 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL printusing calls
 	for _, idx := range g.printusingCalls {
 		g.code[idx] = encBl(g.printusingAddr - idx)
+	}
+
+	// Patch BL error_dispatch calls
+	for _, idx := range g.errorDispatchCalls {
+		g.code[idx] = encBl(g.errorDispatchAddr - idx)
 	}
 
 	// Build binary

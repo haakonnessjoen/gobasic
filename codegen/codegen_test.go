@@ -1710,3 +1710,38 @@ func TestNative_DIM_Loop(t *testing.T) {
 	}
 }
 
+// --- Error handling tests ---
+
+func TestNative_OnErrorGoto(t *testing.T) {
+	src := "10 ON ERROR GOTO 50\n20 ERROR 11\n30 PRINT \"resumed\"\n40 END\n50 PRINT \"caught\"\n60 RESUME NEXT\n"
+	got := runNative(t, src)
+	if got != "caught\nresumed\n" {
+		t.Errorf("ON ERROR GOTO: got %q, want %q", got, "caught\nresumed\n")
+	}
+}
+
+func TestNative_ERR_ERL(t *testing.T) {
+	src := "10 ON ERROR GOTO 50\n20 ERROR 99\n30 END\n50 PRINT ERR; ERL\n60 RESUME NEXT\n"
+	got := runNative(t, src)
+	// ERR=99, ERL=20
+	if !strings.Contains(got, "99") || !strings.Contains(got, "20") {
+		t.Errorf("ERR/ERL: got %q, should contain 99 and 20", got)
+	}
+}
+
+func TestNative_OnErrorGoto_Disable(t *testing.T) {
+	src := "10 ON ERROR GOTO 50\n20 ON ERROR GOTO 0\n30 PRINT \"ok\"\n40 END\n50 PRINT \"handler\"\n"
+	got := runNative(t, src)
+	if got != "ok\n" {
+		t.Errorf("ON ERROR GOTO 0: got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_ResumeLineNum(t *testing.T) {
+	src := "10 ON ERROR GOTO 50\n20 ERROR 5\n30 PRINT \"line30\"\n40 END\n50 RESUME 30\n"
+	got := runNative(t, src)
+	if got != "line30\n" {
+		t.Errorf("RESUME line: got %q, want %q", got, "line30\n")
+	}
+}
+

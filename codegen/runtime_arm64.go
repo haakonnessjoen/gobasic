@@ -4,6 +4,43 @@ package codegen
 // These are appended to the code segment after the user's compiled BASIC code.
 // Each subroutine is called via BL and returns via RET.
 
+// --- Error dispatch subroutine ---
+// Called via BL from ERROR statements.
+// Input: X0 = error code, X1 = line number, X2 = resume addr, X3 = resume-next addr.
+// Stores error state in heap, then either branches to the error handler
+// or prints an error message and exits.
+
+func (g *basicARM64Gen) emitErrorDispatchSubroutine() {
+	// Note: this is called via BL, but we do NOT return via RET.
+	// Instead we either BR to the error handler or exit.
+	// We need to pop the return address that BL pushed to X30.
+	// Actually, BL doesn't push to stack — it just stores return addr in X30.
+	// We don't need X30 since we won't RET.
+
+	// Store error state in heap
+	g.emit(encStrUoff64(X0, X20, uint32(g.errCode)))        // ERR = error code
+	g.emit(encStrUoff64(X1, X20, uint32(g.errLine)))        // ERL = line number
+	g.emit(encStrUoff64(X2, X20, uint32(g.resumeAddr)))     // resume address
+	g.emit(encStrUoff64(X3, X20, uint32(g.resumeNextAddr))) // resume-next address
+
+	// Load error handler address
+	g.emit(encLdrUoff64(X9, X20, uint32(g.errorTarget)))
+	// If zero (no handler), print error and exit
+	noHandlerBranch := g.pos()
+	g.emit(0) // CBZ X9, .no_handler
+
+	// Handler exists: branch to it
+	g.emit(encBr(X9))
+
+	// .no_handler: print "?Unhandled error\n" to stderr and exit(1)
+	noHandlerAddr := g.pos()
+	g.code[noHandlerBranch] = encCbz(1, X9, noHandlerAddr-noHandlerBranch)
+	g.emitWriteStringToFd(2, "?Unhandled error\n")
+	g.emit(encMovz(0, X0, 1, 0))  // exit code 1
+	g.emit(encMovz(0, X16, 1, 0)) // exit syscall
+	g.emit(encSvc(0x80))
+}
+
 // emitWriteStringToFd emits a write(fd, ptr, len) for a rodata string.
 func (g *basicARM64Gen) emitWriteStringToFd(fd int, s string) {
 	ref := g.strings[s]
