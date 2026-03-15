@@ -1788,6 +1788,12 @@ func (g *basicARM64Gen) compileTab(args []parser.Expression, lineNum int) {
 // --- Builtin numeric functions (result in D0) ---
 
 func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, lineNum int) {
+	// Check for DEF FN user function calls (name starts with "FN")
+	if strings.HasPrefix(e.Name, "FN") {
+		g.compileDefFnCall(e, lineNum)
+		return
+	}
+
 	switch e.Name {
 	case "LEN":
 		if len(e.Indices) != 1 {
@@ -1966,6 +1972,56 @@ func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, l
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported numeric function %s\n", lineNum, e.Name)
 		os.Exit(1)
 	}
+}
+
+// --- DEF FN call ---
+
+func (g *basicARM64Gen) compileDefFnCall(e *parser.ArrayAccessExpression, lineNum int) {
+	info, ok := g.defFns[e.Name]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: undefined function %s\n", lineNum, e.Name)
+		os.Exit(1)
+	}
+	if len(e.Indices) != len(info.params) {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: %s expects %d args, got %d\n", lineNum, e.Name, len(info.params), len(e.Indices))
+		os.Exit(1)
+	}
+
+	// Save current values of parameter variables to stack
+	frameSize := len(info.params) * 16
+	if frameSize > 0 {
+		g.emit(encSubImm(1, SP, SP, uint32(frameSize), 0))
+	}
+	for i, param := range info.params {
+		off := g.vars[param]
+		g.emit(encLdrFpUoff(D1, X20, uint32(off)))
+		g.emit(encStrFpUoff(D1, SP, uint32(i*16)))
+	}
+
+	// Evaluate arguments and store to parameter heap offsets
+	for i, arg := range e.Indices {
+		g.compileExpr(arg, lineNum)
+		off := g.vars[info.params[i]]
+		g.emit(encStrFpUoff(D0, X20, uint32(off)))
+	}
+
+	// Compile body expression — result in D0
+	g.compileExpr(info.body, lineNum)
+
+	// Save result to stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrFpUoff(D0, SP, 0))
+
+	// Restore original parameter values from saved frame
+	for i, param := range info.params {
+		off := g.vars[param]
+		g.emit(encLdrFpUoff(D1, SP, uint32(16+i*16)))
+		g.emit(encStrFpUoff(D1, X20, uint32(off)))
+	}
+
+	// Restore result
+	g.emit(encLdrFpUoff(D0, SP, 0))
+	g.emit(encAddImm(1, SP, SP, uint32(16+frameSize), 0))
 }
 
 // --- PRINT USING (stub, implemented later) ---

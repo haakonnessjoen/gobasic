@@ -1610,3 +1610,29 @@ func TestNative_Restore(t *testing.T) {
 	}
 }
 
+// --- DEF FN ---
+
+func TestNative_DefFn_Simple(t *testing.T) {
+	src := "10 DEF FNDOUBLE(X) = X * 2\n20 PRINT FNDOUBLE(5)\n"
+	got := runNative(t, src)
+	if got != "10\n" {
+		t.Errorf("DEF FN: got %q, want %q", got, "10\n")
+	}
+}
+
+func TestNative_DefFn_MultiParam(t *testing.T) {
+	src := "10 DEF FNADD(X, Y) = X + Y\n20 PRINT FNADD(3, 7)\n"
+	got := runNative(t, src)
+	if got != "10\n" {
+		t.Errorf("DEF FN multi: got %q, want %q", got, "10\n")
+	}
+}
+
+func TestNative_DefFn_Shadow(t *testing.T) {
+	src := "10 X = 100\n20 DEF FNF(X) = X + 1\n30 PRINT FNF(5)\n40 PRINT X\n"
+	got := runNative(t, src)
+	if got != "6\n100\n" {
+		t.Errorf("DEF FN shadow: got %q, want %q", got, "6\n100\n")
+	}
+}
+
