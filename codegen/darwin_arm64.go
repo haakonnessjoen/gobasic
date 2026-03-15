@@ -621,6 +621,9 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 	case *parser.LineInputFileStatement:
 		g.collectFromExpr(s.FileNum)
 		g.allocVar(s.Variable)
+	case *parser.SwapStatement:
+		g.allocVar(s.Var1)
+		g.allocVar(s.Var2)
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
@@ -770,6 +773,8 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.compileLineInputFile(s, lineNum)
 	case *parser.InputFileStatement:
 		g.compileInputFile(s, lineNum)
+	case *parser.SwapStatement:
+		g.compileSwap(s, lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported statement type %T\n", lineNum, stmt)
 		os.Exit(1)
@@ -787,6 +792,34 @@ func (g *basicARM64Gen) compileLet(s *parser.LetStatement, lineNum int) {
 	} else {
 		g.compileExpr(s.Value, lineNum) // result in D0
 		g.emit(encStrFpUoff(D0, X20, uint32(off)))
+	}
+}
+
+// --- SWAP ---
+
+func (g *basicARM64Gen) compileSwap(s *parser.SwapStatement, lineNum int) {
+	off1 := g.vars[s.Var1]
+	off2 := g.vars[s.Var2]
+	if isStringVar(s.Var1) {
+		// Load var1 ptr+len into X9, X10
+		g.emit(encLdrUoff64(X9, X20, uint32(off1)))
+		g.emit(encLdrUoff64(X10, X20, uint32(off1+8)))
+		// Load var2 ptr+len into X11, X12
+		g.emit(encLdrUoff64(X11, X20, uint32(off2)))
+		g.emit(encLdrUoff64(X12, X20, uint32(off2+8)))
+		// Store var2 values into var1
+		g.emit(encStrUoff64(X11, X20, uint32(off1)))
+		g.emit(encStrUoff64(X12, X20, uint32(off1+8)))
+		// Store var1 values into var2
+		g.emit(encStrUoff64(X9, X20, uint32(off2)))
+		g.emit(encStrUoff64(X10, X20, uint32(off2+8)))
+	} else {
+		// Load var1 into D0, var2 into D1
+		g.emit(encLdrFpUoff(D0, X20, uint32(off1)))
+		g.emit(encLdrFpUoff(D1, X20, uint32(off2)))
+		// Store swapped
+		g.emit(encStrFpUoff(D1, X20, uint32(off1)))
+		g.emit(encStrFpUoff(D0, X20, uint32(off2)))
 	}
 }
 

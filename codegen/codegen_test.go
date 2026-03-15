@@ -1786,3 +1786,18 @@ func TestNative_Integration(t *testing.T) {
 	}
 }
 
+func TestNative_Swap_Numeric(t *testing.T) {
+	src := "10 A = 1\n20 B = 2\n30 SWAP A, B\n40 PRINT A; B\n"
+	got := runNative(t, src)
+	if !strings.Contains(got, "2") || !strings.Contains(got, "1") {
+		t.Errorf("SWAP numeric: got %q", got)
+	}
+}
+
+func TestNative_Swap_String(t *testing.T) {
+	src := "10 A$ = \"hello\"\n20 B$ = \"world\"\n30 SWAP A$, B$\n40 PRINT A$\n50 PRINT B$\n"
+	got := runNative(t, src)
+	if got != "world\nhello\n" {
+		t.Errorf("SWAP string: got %q, want %q", got, "world\nhello\n")
+	}
+}
