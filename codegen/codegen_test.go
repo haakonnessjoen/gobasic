@@ -570,6 +570,34 @@ func TestNative_AndOr(t *testing.T) {
 	}
 }
 
+func TestNative_XOR(t *testing.T) {
+	got := runNative(t, "10 PRINT -1 XOR -1\n")
+	if got != "0\n" {
+		t.Errorf("XOR: got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_XOR_Values(t *testing.T) {
+	got := runNative(t, "10 PRINT 5 XOR 3\n")
+	if got != "6\n" {
+		t.Errorf("5 XOR 3: got %q, want %q", got, "6\n")
+	}
+}
+
+func TestNative_EQV(t *testing.T) {
+	got := runNative(t, "10 PRINT 5 EQV 3\n")
+	if got != "-7\n" {
+		t.Errorf("5 EQV 3: got %q, want %q", got, "-7\n")
+	}
+}
+
+func TestNative_IMP(t *testing.T) {
+	got := runNative(t, "10 PRINT 5 IMP 3\n")
+	if got != "-5\n" {
+		t.Errorf("5 IMP 3: got %q, want %q", got, "-5\n")
+	}
+}
+
 // --- String variables ---
 
 func TestNative_StringLet(t *testing.T) {

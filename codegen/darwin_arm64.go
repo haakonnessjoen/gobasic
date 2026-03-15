@@ -721,6 +721,25 @@ func (g *basicARM64Gen) compileBinaryExpr(e *parser.BinaryExpression, lineNum in
 		g.emit(encScvtf(D0, X9))
 		endAddr := g.pos()
 		g.code[endIdx] = encB(endAddr - endIdx)
+	case "XOR":
+		g.emit(encFcvtzs(X9, D1))  // left → int
+		g.emit(encFcvtzs(X10, D0)) // right → int
+		g.emit(encEor(1, X9, X9, X10))
+		g.emit(encScvtf(D0, X9))
+
+	case "EQV":
+		g.emit(encFcvtzs(X9, D1))
+		g.emit(encFcvtzs(X10, D0))
+		g.emit(encEor(1, X9, X9, X10))
+		g.emit(encOrn(1, X9, XZR, X9)) // MVN = ORN Xd, XZR, Xm
+		g.emit(encScvtf(D0, X9))
+
+	case "IMP":
+		g.emit(encFcvtzs(X9, D1))  // left
+		g.emit(encFcvtzs(X10, D0)) // right
+		g.emit(encOrn(1, X9, X10, X9)) // ORN Xd, Xright, Xleft = NOT left OR right
+		g.emit(encScvtf(D0, X9))
+
 	case "^":
 		// Power — not trivial in pure ARM64 without libm. Use repeated multiply for integer exponents.
 		// For now, unsupported.
