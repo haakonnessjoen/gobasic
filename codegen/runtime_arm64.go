@@ -1149,3 +1149,82 @@ func (g *basicARM64Gen) emitAtnPoly(c3, c5, c7, c9, c11, c13, c15, c17, c19, c21
 	// D0 = t * (1 - t^2*(...)) = atan(t)
 	g.emit(encFmul(D0, D2, D4))
 }
+
+// --- RND subroutine ---
+// Input: X9 = argument as int64. Output: D0 = random float in [0,1).
+// If X9 < 0: negate, store as new seed, advance once, store to lastVal, return.
+// If X9 = 0: load lastVal, return in D0.
+// If X9 > 0: load rndState, apply xorshift64, store back, convert to [0,1), store to lastVal, return.
+// Clobbers X9-X12, D0.
+
+func (g *basicARM64Gen) emitRndSubroutine() {
+	g.emit(encStpPre64(X29, X30, SP, -16))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Check X9 == 0 → return lastVal
+	returnLastBranch := g.pos()
+	g.emit(0) // CBZ X9, .return_last
+
+	// Check X9 < 0 → negative seed
+	negSeedBranch := g.pos()
+	g.emit(0) // TBNZ X9, #63, .neg_seed
+
+	// X9 > 0: load state, xorshift, store, convert
+	advanceAddr := g.pos()
+	g.emit(encLdrUoff64(X9, X20, uint32(g.rndState))) // X9 = state
+
+	// Handle zero state (uninitialized): use default seed
+	stateNonzeroBranch := g.pos()
+	g.emit(0) // CBNZ X9, .state_ok
+	emitMovImm(&g.code, 1, X9, 4357)
+	stateOkAddr := g.pos()
+	g.code[stateNonzeroBranch] = encCbnz(1, X9, stateOkAddr-stateNonzeroBranch)
+
+	// xorshift64: x ^= x<<13; x ^= x>>7; x ^= x<<17
+	g.emit(encLsl(1, X10, X9, 13))
+	g.emit(encEor(1, X9, X9, X10))
+	g.emit(encLsr(1, X10, X9, 7))
+	g.emit(encEor(1, X9, X9, X10))
+	g.emit(encLsl(1, X10, X9, 17))
+	g.emit(encEor(1, X9, X9, X10))
+
+	// Store new state
+	g.emit(encStrUoff64(X9, X20, uint32(g.rndState)))
+
+	// Convert to [0,1) double:
+	// Mask mantissa bits (lower 52): AND with 0x000FFFFFFFFFFFFF
+	// OR with 0x3FF0000000000000 to get [1.0, 2.0)
+	// Then subtract 1.0
+	emitMovImm(&g.code, 1, X10, 0x000FFFFFFFFFFFFF)
+	g.emit(encAndReg(1, X9, X9, X10))
+	emitMovImm(&g.code, 1, X10, 0x3FF0000000000000)
+	g.emit(encOrrReg(1, X9, X9, X10))
+	g.emit(encFmovFromGen(D0, X9)) // D0 in [1.0, 2.0)
+
+	oneOff := g.addFloat64(1.0)
+	g.emit(encLdrFpUoff(D1, X19, uint32(oneOff)))
+	g.emit(encFsub(D0, D0, D1)) // D0 in [0.0, 1.0)
+
+	// Store lastVal
+	g.emit(encFmovToGen(X9, D0))
+	g.emit(encStrUoff64(X9, X20, uint32(g.rndLastVal)))
+
+	// Return
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+
+	// .return_last: X9 == 0, load lastVal
+	returnLastAddr := g.pos()
+	g.code[returnLastBranch] = encCbz(1, X9, returnLastAddr-returnLastBranch)
+	g.emit(encLdrUoff64(X9, X20, uint32(g.rndLastVal)))
+	g.emit(encFmovFromGen(D0, X9))
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+
+	// .neg_seed: negate X9, store as seed, then advance
+	negSeedAddr := g.pos()
+	g.code[negSeedBranch] = encTbnz(X9, 63, negSeedAddr-negSeedBranch)
+	g.emit(encSubReg(1, X9, XZR, X9)) // X9 = -X9
+	g.emit(encStrUoff64(X9, X20, uint32(g.rndState)))
+	g.emit(encB(advanceAddr - g.pos())) // jump to advance
+}

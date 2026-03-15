@@ -83,6 +83,8 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.emitTanSubroutine()
 	g.atnAddr = g.pos()
 	g.emitAtnSubroutine()
+	g.rndAddr = g.pos()
+	g.emitRndSubroutine()
 
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
@@ -141,6 +143,14 @@ type basicARM64Gen struct {
 	logCalls        []int
 	oomAddr         int   // instruction index of out-of-memory handler
 	oomPatches      []int // instruction indices of B.GT overflow placeholders
+	rndAddr         int   // instruction index of rnd subroutine
+	rndCalls        []int
+	rndState        int   // heap offset of RND state (8 bytes)
+	rndLastVal      int   // heap offset of RND last value (8 bytes)
+	instrAddr       int   // instruction index of instr subroutine
+	instrCalls      []int
+	sprintnumAddr   int   // instruction index of sprintnum subroutine
+	sprintnumCalls  []int
 
 	forStack []forInfo          // active FOR loops awaiting NEXT
 	forTemps map[string][2]int  // variable name → [endOff, stepOff] in heap
@@ -248,7 +258,7 @@ var numericBuiltins = map[string]bool{
 	"LEN": true, "ASC": true, "VAL": true, "INSTR": true,
 	"SQR": true, "INT": true, "ABS": true, "SGN": true,
 	"SIN": true, "COS": true, "TAN": true, "ATN": true,
-	"EXP": true, "LOG": true,
+	"EXP": true, "LOG": true, "RND": true,
 }
 
 func (g *basicARM64Gen) collectConstants(program *parser.Program) {
@@ -260,6 +270,11 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.addString("? ")
 	g.addString("?Redo from start\n")
 	g.addString("?? ")
+	// Allocate heap space for RND state
+	g.rndState = g.nextVar
+	g.nextVar += 8
+	g.rndLastVal = g.nextVar
+	g.nextVar += 8
 	for _, line := range program.Lines {
 		g.collectFromStatement(line.Statement)
 	}
@@ -310,6 +325,10 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 			g.addString(s.Prompt)
 		}
 		g.allocVar(s.Variable)
+	case *parser.RandomizeStatement:
+		if s.Seed != nil {
+			g.collectFromExpr(s.Seed)
+		}
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
@@ -375,6 +394,14 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.emit(encMovz(0, X0, 0, 0))
 		g.emit(encMovz(0, X16, 1, 0))
 		g.emit(encSvc(0x80))
+	case *parser.RandomizeStatement:
+		if s.Seed != nil {
+			g.compileExpr(s.Seed, lineNum)
+			g.emit(encFcvtzs(X9, D0))
+		} else {
+			emitMovImm(&g.code, 1, X9, 4357) // default seed
+		}
+		g.emit(encStrUoff64(X9, X20, uint32(g.rndState)))
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported statement type %T\n", lineNum, stmt)
 		os.Exit(1)
@@ -1534,6 +1561,15 @@ func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, l
 		g.compileExpr(e.Indices[0], lineNum)
 		g.logCalls = append(g.logCalls, g.pos())
 		g.emit(0) // BL log placeholder
+	case "RND":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: RND requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFcvtzs(X9, D0)) // argument as int
+		g.rndCalls = append(g.rndCalls, g.pos())
+		g.emit(0) // BL rnd placeholder
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported numeric function %s\n", lineNum, e.Name)
 		os.Exit(1)
@@ -1644,6 +1680,11 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL log calls
 	for _, idx := range g.logCalls {
 		g.code[idx] = encBl(g.logAddr - idx)
+	}
+
+	// Patch BL rnd calls
+	for _, idx := range g.rndCalls {
+		g.code[idx] = encBl(g.rndAddr - idx)
 	}
 
 	// Build binary

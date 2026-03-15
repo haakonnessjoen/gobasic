@@ -1428,3 +1428,28 @@ func TestAllocVarSizes(t *testing.T) {
 	}
 }
 
+// --- RND / RANDOMIZE ---
+
+func TestNative_RND_Deterministic(t *testing.T) {
+	src := "10 RANDOMIZE 42\n20 PRINT RND(1)\n30 PRINT RND(1)\n"
+	got1 := runNative(t, src)
+	got2 := runNative(t, src)
+	if got1 != got2 {
+		t.Errorf("RND not deterministic: run1=%q, run2=%q", got1, got2)
+	}
+}
+
+func TestNative_RND_Range(t *testing.T) {
+	got := runNative(t, "10 RANDOMIZE 1\n20 X = RND(1)\n30 IF X >= 0 AND X < 1 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("RND range: got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_RND_Zero_Repeats(t *testing.T) {
+	got := runNative(t, "10 RANDOMIZE 1\n20 X = RND(1)\n30 Y = RND(0)\n40 IF X = Y THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("RND(0) repeat: got %q, want %q", got, "ok\n")
+	}
+}
+
