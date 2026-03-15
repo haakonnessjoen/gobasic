@@ -341,3 +341,97 @@ func encCmpReg(sf, rn, rm int) uint32 {
 	return uint32(sf)<<31 | 0b1101011000<<21 | uint32(rm&0x1F)<<16 |
 		uint32(rn&0x1F)<<5 | uint32(XZR&0x1F)
 }
+
+// --- Floating-point unary ---
+
+// FSQRT Dd, Dn (double square root)
+func encFsqrt(dd, dn int) uint32 {
+	return 0x1E61C000 | uint32(dn&0x1F)<<5 | uint32(dd&0x1F)
+}
+
+// FRINTM Dd, Dn (double round toward -infinity / floor)
+func encFrintm(dd, dn int) uint32 {
+	return 0x1E654000 | uint32(dn&0x1F)<<5 | uint32(dd&0x1F)
+}
+
+// FABS Dd, Dn (double absolute value)
+func encFabs(dd, dn int) uint32 {
+	return 0x1E60C000 | uint32(dn&0x1F)<<5 | uint32(dd&0x1F)
+}
+
+// --- Bitwise logic (register) ---
+
+// EOR Xd, Xn, Xm (bitwise exclusive or)
+func encEor(sf, rd, rn, rm int) uint32 {
+	return uint32(sf)<<31 | 0b1001010000<<21 | uint32(rm&0x1F)<<16 |
+		uint32(rn&0x1F)<<5 | uint32(rd&0x1F)
+}
+
+// ORR Xd, Xn, Xm (bitwise or, register)
+func encOrrReg(sf, rd, rn, rm int) uint32 {
+	return uint32(sf)<<31 | 0b0101010000<<21 | uint32(rm&0x1F)<<16 |
+		uint32(rn&0x1F)<<5 | uint32(rd&0x1F)
+}
+
+// ORN Xd, Xn, Xm (bitwise or-not)
+func encOrn(sf, rd, rn, rm int) uint32 {
+	return uint32(sf)<<31 | 0b0101010001<<21 | uint32(rm&0x1F)<<16 |
+		uint32(rn&0x1F)<<5 | uint32(rd&0x1F)
+}
+
+// AND Xd, Xn, Xm (bitwise and, register)
+func encAndReg(sf, rd, rn, rm int) uint32 {
+	return uint32(sf)<<31 | 0b0001010000<<21 | uint32(rm&0x1F)<<16 |
+		uint32(rn&0x1F)<<5 | uint32(rd&0x1F)
+}
+
+// --- Branch (test bit) ---
+
+// TBNZ Xn, #bit, #offset (test bit and branch if nonzero)
+func encTbnz(rn int, bit int, offsetInstr int) uint32 {
+	b5 := uint32((bit >> 5) & 1)
+	b40 := uint32(bit & 0x1F)
+	return b5<<31 | 0b0110111<<24 | b40<<19 | (uint32(offsetInstr)&0x3FFF)<<5 | uint32(rn&0x1F)
+}
+
+// --- Integer multiply/divide ---
+
+// SDIV Xd, Xn, Xm (signed divide)
+func encSdiv(sf, rd, rn, rm int) uint32 {
+	return uint32(sf)<<31 | 0b00011010110<<21 | uint32(rm&0x1F)<<16 |
+		0b000011<<10 | uint32(rn&0x1F)<<5 | uint32(rd&0x1F)
+}
+
+// MADD Xd, Xn, Xm, Xa (Xd = Xa + Xn*Xm)
+func encMadd(sf, rd, rn, rm, ra int) uint32 {
+	return uint32(sf)<<31 | 0b00011011000<<21 | uint32(rm&0x1F)<<16 |
+		0<<15 | uint32(ra&0x1F)<<10 | uint32(rn&0x1F)<<5 | uint32(rd&0x1F)
+}
+
+// --- Shifts (immediate) ---
+
+// LSL Xd, Xn, #shift (alias for UBFM Xd, Xn, #(-shift MOD width), #(width-1-shift))
+func encLsl(sf, rd, rn, shift int) uint32 {
+	width := 64
+	if sf == 0 {
+		width = 32
+	}
+	immr := (-shift) % width
+	if immr < 0 {
+		immr += width
+	}
+	imms := width - 1 - shift
+	return uint32(sf)<<31 | 0b10<<29 | 0b100110<<23 | 1<<22 |
+		(uint32(immr)&0x3F)<<16 | (uint32(imms)&0x3F)<<10 | uint32(rn&0x1F)<<5 | uint32(rd&0x1F)
+}
+
+// LSR Xd, Xn, #shift (alias for UBFM Xd, Xn, #shift, #63)
+func encLsr(sf, rd, rn, shift int) uint32 {
+	width := 64
+	if sf == 0 {
+		width = 32
+	}
+	return uint32(sf)<<31 | 0b10<<29 | 0b100110<<23 | 1<<22 |
+		(uint32(shift)&0x3F)<<16 | uint32(width-1)<<10 |
+		uint32(rn&0x1F)<<5 | uint32(rd&0x1F)
+}

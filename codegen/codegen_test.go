@@ -277,6 +277,78 @@ func TestEncoding_CmpReg(t *testing.T) {
 	}
 }
 
+func TestEncoding_FSQRT(t *testing.T) {
+	if got := encFsqrt(D0, D0); got != 0x1E61C000 {
+		t.Errorf("FSQRT D0, D0: got 0x%08X, want 0x1E61C000", got)
+	}
+}
+
+func TestEncoding_FRINTM(t *testing.T) {
+	if got := encFrintm(D0, D0); got != 0x1E654000 {
+		t.Errorf("FRINTM D0, D0: got 0x%08X, want 0x1E654000", got)
+	}
+}
+
+func TestEncoding_FABS(t *testing.T) {
+	if got := encFabs(D0, D0); got != 0x1E60C000 {
+		t.Errorf("FABS D0, D0: got 0x%08X, want 0x1E60C000", got)
+	}
+}
+
+func TestEncoding_EOR(t *testing.T) {
+	if got := encEor(1, X9, X9, X10); got != 0xCA0A0129 {
+		t.Errorf("EOR X9, X9, X10: got 0x%08X, want 0xCA0A0129", got)
+	}
+}
+
+func TestEncoding_OrrReg(t *testing.T) {
+	if got := encOrrReg(1, X9, X9, X10); got != 0xAA0A0129 {
+		t.Errorf("ORR X9, X9, X10: got 0x%08X, want 0xAA0A0129", got)
+	}
+}
+
+func TestEncoding_ORN(t *testing.T) {
+	if got := encOrn(1, X9, XZR, X9); got != 0xAA2903E9 {
+		t.Errorf("ORN X9, XZR, X9: got 0x%08X, want 0xAA2903E9", got)
+	}
+}
+
+func TestEncoding_TBNZ(t *testing.T) {
+	if got := encTbnz(X9, 63, 5); got != 0xB7F800A9 {
+		t.Errorf("TBNZ X9, #63, #5: got 0x%08X, want 0xB7F800A9", got)
+	}
+}
+
+func TestEncoding_SDIV(t *testing.T) {
+	if got := encSdiv(1, X9, X9, X10); got != 0x9ACA0D29 {
+		t.Errorf("SDIV X9, X9, X10: got 0x%08X, want 0x9ACA0D29", got)
+	}
+}
+
+func TestEncoding_MADD(t *testing.T) {
+	if got := encMadd(1, X9, X10, X11, X12); got != 0x9B0B3149 {
+		t.Errorf("MADD X9, X10, X11, X12: got 0x%08X, want 0x9B0B3149", got)
+	}
+}
+
+func TestEncoding_ANDReg(t *testing.T) {
+	if got := encAndReg(1, X9, X9, X10); got != 0x8A0A0129 {
+		t.Errorf("AND X9, X9, X10: got 0x%08X, want 0x8A0A0129", got)
+	}
+}
+
+func TestEncoding_LSL(t *testing.T) {
+	if got := encLsl(1, X9, X9, 13); got != 0xD373C929 {
+		t.Errorf("LSL X9, X9, #13: got 0x%08X, want 0xD373C929", got)
+	}
+}
+
+func TestEncoding_LSR(t *testing.T) {
+	if got := encLsr(1, X9, X9, 7); got != 0xD347FD29 {
+		t.Errorf("LSR X9, X9, #7: got 0x%08X, want 0xD347FD29", got)
+	}
+}
+
 // --- emitMovImm tests ---
 
 func TestEmitMovImm_Small(t *testing.T) {
