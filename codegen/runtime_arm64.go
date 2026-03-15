@@ -1314,3 +1314,190 @@ func (g *basicARM64Gen) emitInstrSubroutine() {
 	g.emit(encLdpPost64(X29, X30, SP, 16))
 	g.emit(encRet())
 }
+
+// --- Sprintnum subroutine ---
+// Input: D0 = value to format. Output: X9 = pointer, X10 = length.
+// Allocates from the heap bump allocator (X21).
+// Same formatting logic as printnum but writes to heap instead of stdout.
+// Clobbers X0-X3, X9-X15, D0-D4.
+
+func (g *basicARM64Gen) emitSprintnumSubroutine() {
+	// STP X29, X30, [SP, #-96]!
+	g.emit(encStpPre64(X29, X30, SP, -96))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+	// X15 = SP + 16 (output buffer pointer, advances forward)
+	g.emit(encAddImm(1, X15, SP, 16, 0))
+
+	// Check for Inf/NaN: finite * 0 = 0, but Inf * 0 = NaN
+	g.emit(encFmovFromGen(D1, XZR))  // D1 = 0.0
+	g.emit(encFmul(D2, D0, D1))      // D2 = D0 * 0
+	g.emit(encFcmp(D2, D2))          // NaN != NaN
+	notInfBranch := g.pos()
+	g.emit(0) // placeholder B.VC .not_inf
+	// It's Inf: write sign if negative, write "Inf"
+	g.emit(encFmovToGen(X9, D0))
+	notNegBranch := g.pos()
+	g.emit(0) // placeholder TBZ X9, #63, .notneg
+	g.emit(encMovz(0, X13, '-', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	notNegAddr := g.pos()
+	g.code[notNegBranch] = encTbz(X9, 63, notNegAddr-notNegBranch)
+	g.emit(encMovz(0, X13, 'I', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encMovz(0, X13, 'n', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encMovz(0, X13, 'f', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	// Copy from stack buffer to heap
+	infCopyBranch := g.pos()
+	g.emit(0) // B .copy_to_heap
+	// .not_inf:
+	g.code[notInfBranch] = encBcond(COND_VC, g.pos()-notInfBranch)
+
+	// Handle sign
+	g.emit(encFmovToGen(X9, D0))
+	nonnegBranch := g.pos()
+	g.emit(0) // placeholder TBZ
+	g.emit(encFneg(D0, D0))
+	g.emit(encMovz(0, X13, '-', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.code[nonnegBranch] = encTbz(X9, 63, g.pos()-nonnegBranch)
+
+	// Split integer and fractional parts
+	g.emit(encFcvtzs(X9, D0))
+	g.emit(encScvtf(D1, X9))
+	g.emit(encFsub(D2, D0, D1))
+
+	// Format integer part reversed into scratch at [SP+64..SP+83]
+	g.emit(encAddImm(1, X10, SP, 64, 0))
+	g.emit(encMovz(1, X11, 0, 0))
+	g.emit(encMovz(1, X12, 10, 0))
+
+	zeroBranch := g.pos()
+	g.emit(0) // CBZ X9, .zero
+
+	intloopAddr := g.pos()
+	copyintBranch := g.pos()
+	g.emit(0) // CBZ X9, .copyint
+	g.emit(encUdiv(1, X13, X9, X12))
+	g.emit(encMsub(1, X14, X13, X12, X9))
+	g.emit(encAddImm(0, X14, X14, '0', 0))
+	g.emit(encAddReg(1, X0, X10, X11))
+	g.emit(encStrb(X14, X0, 0))
+	g.emit(encAddImm(1, X11, X11, 1, 0))
+	g.emit(encMovReg(1, X9, X13))
+	g.emit(encB(intloopAddr - g.pos()))
+
+	zeroAddr := g.pos()
+	g.code[zeroBranch] = encCbz(1, X9, zeroAddr-zeroBranch)
+	g.emit(encMovz(0, X14, '0', 0))
+	g.emit(encStrb(X14, X10, 0))
+	g.emit(encMovz(1, X11, 1, 0))
+
+	copyintAddr := g.pos()
+	g.code[copyintBranch] = encCbz(1, X9, copyintAddr-copyintBranch)
+	g.emit(encSubImm(1, X13, X11, 1, 0))
+
+	revloopAddr := g.pos()
+	g.emit(encAddReg(1, X0, X10, X13))
+	g.emit(encLdrb(X14, X0, 0))
+	g.emit(encStrb(X14, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encSubsImm(1, X13, X13, 1))
+	g.emit(encBcond(COND_GE, revloopAddr-g.pos()))
+
+	// Check fractional part
+	g.emit(encFcmpZero(D2))
+	copyHeapBranch := g.pos()
+	g.emit(0) // B.EQ .copy_to_heap
+
+	// Add decimal point
+	g.emit(encMovz(0, X13, '.', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+
+	// Save frac start
+	g.emit(encMovReg(1, X3, X15))
+
+	// Up to 9 fractional digits
+	g.emit(encMovz(1, X11, 9, 0))
+
+	fracloopAddr := g.pos()
+	fracExitBranch := g.pos()
+	g.emit(0) // CBZ X11
+
+	g.emit(encMovz(1, X13, 10, 0))
+	g.emit(encScvtf(D3, X13))
+	g.emit(encFmul(D2, D2, D3))
+	g.emit(encFcvtzs(X13, D2))
+	g.emit(encScvtf(D4, X13))
+	g.emit(encFsub(D2, D2, D4))
+	g.emit(encAddImm(0, X13, X13, '0', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encSubImm(1, X11, X11, 1, 0))
+	g.emit(encB(fracloopAddr - g.pos()))
+
+	fracExitAddr := g.pos()
+	g.code[fracExitBranch] = encCbz(1, X11, fracExitAddr-fracExitBranch)
+
+	// Trim trailing zeros
+	trimloopAddr := g.pos()
+	g.emit(encSubImm(1, X15, X15, 1, 0))
+	g.emit(encLdrb(X13, X15, 0))
+	g.emit(encCmpImm(0, X13, '0'))
+	g.emit(encBcond(COND_EQ, trimloopAddr-g.pos()))
+	g.emit(encCmpImm(0, X13, '.'))
+	trimDotBranch := g.pos()
+	g.emit(0) // B.EQ .copy_to_heap
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+
+	// .copy_to_heap: copy formatted number from stack buffer to heap
+	copyHeapAddr := g.pos()
+	g.code[copyHeapBranch] = encBcond(COND_EQ, copyHeapAddr-copyHeapBranch)
+	g.code[trimDotBranch] = encBcond(COND_EQ, copyHeapAddr-trimDotBranch)
+	g.code[infCopyBranch] = encB(copyHeapAddr - infCopyBranch)
+
+	// X1 = buffer start (SP+16), X2 = length = X15 - X1
+	g.emit(encAddImm(1, X1, SP, 16, 0))
+	g.emit(encSubReg(1, X2, X15, X1)) // X2 = length
+
+	// Save X2 (length) to stack scratch area [SP+88] before heap check clobbers X0/X1
+	g.emit(encStrUoff64(X2, SP, 88))
+
+	// Check heap space (clobbers X0, X1)
+	g.emitHeapCheck(X2)
+
+	// Restore length and recompute buffer start (heap check clobbered X1)
+	g.emit(encLdrUoff64(X2, SP, 88))
+	g.emit(encAddImm(1, X1, SP, 16, 0))
+
+	// Copy X2 bytes from X1 to X21 (heap)
+	g.emit(encMovReg(1, X9, X21)) // X9 = result ptr (before bump)
+	g.emit(encMovz(1, X13, 0, 0)) // X13 = copy index
+
+	copyLoop := g.pos()
+	g.emit(encCmpReg(1, X13, X2))
+	copyDone := g.pos()
+	g.emit(0) // B.GE .copy_done
+	g.emit(encLdrbReg(X14, X1, X13))
+	g.emit(encStrbReg(X14, X21, X13))
+	g.emit(encAddImm(1, X13, X13, 1, 0))
+	g.emit(encB(copyLoop - g.pos()))
+
+	g.code[copyDone] = encBcond(COND_GE, g.pos()-copyDone)
+
+	// Bump allocator
+	g.emit(encAddReg(1, X21, X21, X2))
+	// Result: X9 = ptr, X10 = len
+	g.emit(encMovReg(1, X10, X2))
+
+	// Epilogue
+	g.emit(encLdpPost64(X29, X30, SP, 96))
+	g.emit(encRet())
+}

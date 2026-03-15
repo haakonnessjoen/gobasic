@@ -1499,3 +1499,26 @@ func TestNative_INSTR_WithStart(t *testing.T) {
 	}
 }
 
+// --- STR$ ---
+
+func TestNative_STR_Positive(t *testing.T) {
+	got := runNative(t, "10 PRINT STR$(42)\n")
+	if got != "42\n" {
+		t.Errorf("STR$(42): got %q, want %q", got, "42\n")
+	}
+}
+
+func TestNative_STR_Negative(t *testing.T) {
+	got := runNative(t, "10 PRINT STR$(-3.14)\n")
+	if got != "-3.14\n" {
+		t.Errorf("STR$(-3.14): got %q, want %q", got, "-3.14\n")
+	}
+}
+
+func TestNative_STR_Concat(t *testing.T) {
+	got := runNative(t, "10 A$ = \"Value:\" + STR$(100)\n20 PRINT A$\n")
+	if got != "Value:100\n" {
+		t.Errorf("STR$ concat: got %q, want %q", got, "Value:100\n")
+	}
+}
+

@@ -87,6 +87,8 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.emitRndSubroutine()
 	g.instrAddr = g.pos()
 	g.emitInstrSubroutine()
+	g.sprintnumAddr = g.pos()
+	g.emitSprintnumSubroutine()
 
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
@@ -1188,6 +1190,14 @@ func (g *basicARM64Gen) compileBuiltinString(e *parser.ArrayAccessExpression, li
 		g.compileSpaceDollar(e.Indices, lineNum)
 	case "TAB":
 		g.compileTab(e.Indices, lineNum)
+	case "STR$":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: STR$ requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum) // numeric arg → D0
+		g.sprintnumCalls = append(g.sprintnumCalls, g.pos())
+		g.emit(0) // BL sprintnum → X9=ptr, X10=len
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string function %s\n", lineNum, e.Name)
 		os.Exit(1)
@@ -1748,6 +1758,11 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL instr calls
 	for _, idx := range g.instrCalls {
 		g.code[idx] = encBl(g.instrAddr - idx)
+	}
+
+	// Patch BL sprintnum calls
+	for _, idx := range g.sprintnumCalls {
+		g.code[idx] = encBl(g.sprintnumAddr - idx)
 	}
 
 	// Build binary
