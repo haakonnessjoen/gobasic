@@ -24,6 +24,8 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 		vars:     make(map[string]int),
 		forTemps: make(map[string][2]int),
 		heapSize: heapSize,
+		defFns:   make(map[string]defFnInfo),
+		arrays:   make(map[string]arrayInfo),
 	}
 
 	// First pass: collect string/float constants and variable names.
@@ -36,6 +38,29 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.emit(0) // [2] placeholder ADRP X20
 	g.emit(0) // [3] placeholder ADD  X20
 	g.emit(0) // [4] placeholder ADD  X21, X20, #nextVar (string alloc bump pointer)
+
+	// Initialize file table: fd=-1, mode=0, peek=-1 for each of 3 slots
+	// We need to wait until X20 is loaded, which happens at runtime when ADRP/ADD are patched.
+	// But since BSS is zero-initialized, fd=0 and peek=0 by default.
+	// We need to set fd=-1 and peek=-1 for each slot.
+	// Use X9 = -1 (0xFFFFFFFFFFFFFFFF)
+	g.emit(encOrn(1, X9, XZR, XZR)) // MVN X9, XZR → X9 = -1
+	for i := 0; i < 3; i++ {
+		slotOff := g.fileTable + i*24
+		g.emit(encStrUoff64(X9, X20, uint32(slotOff)))    // fd = -1
+		// mode is at slotOff+8, leave as 0 (closed)
+		g.emit(encStrUoff64(X9, X20, uint32(slotOff+16))) // peek = -1
+	}
+
+	// Emit default array initializations (undimensioned arrays get DIM(10) per dimension)
+	for _, name := range g.defaultArrayInits {
+		info := g.arrays[name]
+		dimSize := 11 // indices 0..10 = 11 elements (OPTION BASE 0)
+		if g.optionBase == 1 {
+			dimSize = 10 // indices 1..10 = 10 elements (OPTION BASE 1)
+		}
+		g.emitDefaultArrayInit(info, dimSize)
+	}
 
 	for _, line := range program.Lines {
 		g.lineAddr[line.Number] = g.pos()
@@ -66,6 +91,44 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.atofAddr = g.pos()
 	g.emitAtofSubroutine()
 
+	// Emit pow subroutine
+	g.powAddr = g.pos()
+	g.emitPowSubroutine()
+
+	// Emit math subroutines
+	g.expAddr = g.pos()
+	g.emitExpSubroutine()
+	g.logAddr = g.pos()
+	g.emitLogSubroutine()
+	g.sinAddr = g.pos()
+	g.emitSinSubroutine()
+	g.cosAddr = g.pos()
+	g.emitCosSubroutine()
+	g.tanAddr = g.pos()
+	g.emitTanSubroutine()
+	g.atnAddr = g.pos()
+	g.emitAtnSubroutine()
+	g.rndAddr = g.pos()
+	g.emitRndSubroutine()
+	g.instrAddr = g.pos()
+	g.emitInstrSubroutine()
+	g.sprintnumAddr = g.pos()
+	g.emitSprintnumSubroutine()
+	g.printusingAddr = g.pos()
+	g.emitPrintusingSubroutine()
+
+	// Emit error dispatch subroutine
+	g.errorDispatchAddr = g.pos()
+	g.emitErrorDispatchSubroutine()
+
+	// Emit readlineFile subroutine (reads a line from an arbitrary fd)
+	g.readlineFileAddr = g.pos()
+	g.emitReadlineFileSubroutine()
+
+	// Emit printnumFile subroutine (prints a number to an arbitrary fd)
+	g.printnumFileAddr = g.pos()
+	g.emitPrintnumFileSubroutine()
+
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
 		target, ok := g.lineAddr[patch.targetLine]
@@ -74,6 +137,16 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 		}
 		offset := target - patch.instrIdx
 		g.code[patch.instrIdx] = encB(offset)
+	}
+
+	// Patch ON ERROR GOTO forward references
+	for _, patch := range g.onErrorPatches {
+		target, ok := g.lineAddr[patch.targetLine]
+		if !ok {
+			return fmt.Errorf("line %d: ON ERROR GOTO target line %d not found", patch.sourceLine, patch.targetLine)
+		}
+		byteOff := (target - patch.adrIdx) * 4
+		g.code[patch.adrIdx] = encAdr(X9, byteOff)
 	}
 
 	return g.writeMachO(outpath)
@@ -85,9 +158,34 @@ type gotoPatch struct {
 	sourceLine int
 }
 
+type onErrorPatch struct {
+	adrIdx     int // instruction index of ADR placeholder
+	targetLine int // target BASIC line number
+	sourceLine int // source BASIC line number for error reporting
+}
+
 type stringRef struct {
 	offset int
 	length int
+}
+
+type dataEntry struct {
+	isString bool
+	strRef   stringRef // for strings
+	numOff   int       // for numbers: rodata offset
+	lineNum  int       // source line
+}
+
+type defFnInfo struct {
+	params []string
+	body   parser.Expression
+}
+
+type arrayInfo struct {
+	heapOffset int  // offset of descriptor start in heap
+	ndims      int  // number of dimensions
+	isString   bool
+	elemSize   int  // 8 for numeric, 16 for string
 }
 
 type basicARM64Gen struct {
@@ -107,11 +205,72 @@ type basicARM64Gen struct {
 	readlineCalls   []int
 	atofAddr        int   // instruction index of atof subroutine
 	atofCalls       []int
+	powAddr         int   // instruction index of pow subroutine
+	powCalls        []int
+	sinAddr         int
+	sinCalls        []int
+	cosAddr         int
+	cosCalls        []int
+	tanAddr         int
+	tanCalls        []int
+	atnAddr         int
+	atnCalls        []int
+	expAddr         int
+	expCalls        []int
+	logAddr         int
+	logCalls        []int
 	oomAddr         int   // instruction index of out-of-memory handler
 	oomPatches      []int // instruction indices of B.GT overflow placeholders
+	rndAddr         int   // instruction index of rnd subroutine
+	rndCalls        []int
+	rndState        int   // heap offset of RND state (8 bytes)
+	rndLastVal      int   // heap offset of RND last value (8 bytes)
+	instrAddr       int   // instruction index of instr subroutine
+	instrCalls      []int
+	sprintnumAddr   int   // instruction index of sprintnum subroutine
+	sprintnumCalls  []int
 
-	forStack []forInfo          // active FOR loops awaiting NEXT
-	forTemps map[string][2]int  // variable name → [endOff, stepOff] in heap
+	forStack   []forInfo          // active FOR loops awaiting NEXT
+	forTemps   map[string][2]int  // variable name → [endOff, stepOff] in heap
+	whileStack []whileInfo        // active WHILE loops awaiting WEND
+
+	// READ/DATA/RESTORE
+	dataValues   []dataEntry // collected DATA values
+	dataTableOff int         // rodata offset of data table
+	dataPtr      int         // heap offset for READ index (8 bytes)
+
+	// DEF FN
+	defFns map[string]defFnInfo
+
+	// PRINT USING
+	printusingAddr  int
+	printusingCalls []int
+
+	// Error handling (ON ERROR GOTO, RESUME, ERROR, ERR/ERL)
+	errorTarget    int // heap offset: instruction address of error handler (0=disabled)
+	errCode        int // heap offset: ERR variable (error code)
+	errLine        int // heap offset: ERL variable (error line number)
+	resumeAddr     int // heap offset: address for RESUME (retry)
+	resumeNextAddr int // heap offset: address for RESUME NEXT
+
+	errorDispatchAddr  int   // instruction index of error dispatch subroutine
+	errorDispatchCalls []int // instruction indices of BL error_dispatch placeholders
+
+	onErrorPatches []onErrorPatch // forward-reference patches for ON ERROR GOTO
+
+	// File I/O (OPEN, CLOSE, PRINT#, INPUT#, LINE INPUT#, EOF)
+	fileTable          int   // heap offset: 3 slots * 24 bytes
+	readlineFileAddr   int   // instruction index of readlineFile subroutine
+	readlineFileCalls  []int // instruction indices of BL readlineFile placeholders
+	printnumFileAddr   int   // instruction index of printnumFile subroutine
+	printnumFileCalls  []int // instruction indices of BL printnumFile placeholders
+
+	// DIM arrays
+	arrays     map[string]arrayInfo
+	optionBase int // 0 or 1
+
+	// default array init code: emitted after prologue
+	defaultArrayInits []string // array names that need default DIM init
 }
 
 type forInfo struct {
@@ -121,6 +280,11 @@ type forInfo struct {
 	stepOff   int // heap offset of step value
 	checkAddr int // instruction index of loop condition check
 	exitPatch int // instruction index of B.GT exit placeholder
+}
+
+type whileInfo struct {
+	checkAddr int // instruction index of WHILE condition check
+	exitPatch int // instruction index of B.EQ exit placeholder
 }
 
 func (g *basicARM64Gen) emit(instr uint32) {
@@ -214,6 +378,9 @@ var stringBuiltins = map[string]bool{
 // numericBuiltins that return numbers
 var numericBuiltins = map[string]bool{
 	"LEN": true, "ASC": true, "VAL": true, "INSTR": true,
+	"SQR": true, "INT": true, "ABS": true, "SGN": true,
+	"SIN": true, "COS": true, "TAN": true, "ATN": true,
+	"EXP": true, "LOG": true, "RND": true, "EOF": true,
 }
 
 func (g *basicARM64Gen) collectConstants(program *parser.Program) {
@@ -225,8 +392,102 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.addString("? ")
 	g.addString("?Redo from start\n")
 	g.addString("?? ")
+	g.addString("?Unhandled error\n")
+	// Allocate heap space for RND state
+	g.rndState = g.nextVar
+	g.nextVar += 8
+	g.rndLastVal = g.nextVar
+	g.nextVar += 8
+	// Allocate heap space for DATA read pointer
+	g.dataPtr = g.nextVar
+	g.nextVar += 8
+	// Allocate heap space for error handling
+	g.errorTarget = g.nextVar
+	g.nextVar += 8
+	g.errCode = g.nextVar
+	g.nextVar += 8
+	g.errLine = g.nextVar
+	g.nextVar += 8
+	g.resumeAddr = g.nextVar
+	g.nextVar += 8
+	g.resumeNextAddr = g.nextVar
+	g.nextVar += 8
+	// Allocate heap space for file I/O table (3 slots * 24 bytes)
+	// Per slot: fd(8) + mode(8) + peek_byte(8)
+	g.fileTable = g.nextVar
+	g.nextVar += 3 * 24
+
 	for _, line := range program.Lines {
 		g.collectFromStatement(line.Statement)
+	}
+
+	// Pass 1b: collect DATA values from all lines (DATA can appear anywhere)
+	for _, line := range program.Lines {
+		g.collectDataFromStatement(line.Statement, line.Number)
+	}
+
+	// Build DATA table in rodata: 16 bytes per entry
+	// Byte 0-7: type tag (0=number as float64 bits, 1=string as float64 bits)
+	// Byte 8-15: payload (float64 bits for numbers, packed offset<<32|length for strings)
+	if len(g.dataValues) > 0 {
+		// Align to 8 bytes
+		for len(g.rodata)%8 != 0 {
+			g.rodata = append(g.rodata, 0)
+		}
+		g.dataTableOff = len(g.rodata)
+		for _, entry := range g.dataValues {
+			var tag uint64
+			var payload uint64
+			if entry.isString {
+				tag = 1
+				payload = uint64(entry.strRef.offset)<<32 | uint64(entry.strRef.length)
+			} else {
+				tag = 0
+				// Load the float64 bits from rodata at entry.numOff
+				if entry.numOff+8 <= len(g.rodata) {
+					payload = uint64(g.rodata[entry.numOff]) |
+						uint64(g.rodata[entry.numOff+1])<<8 |
+						uint64(g.rodata[entry.numOff+2])<<16 |
+						uint64(g.rodata[entry.numOff+3])<<24 |
+						uint64(g.rodata[entry.numOff+4])<<32 |
+						uint64(g.rodata[entry.numOff+5])<<40 |
+						uint64(g.rodata[entry.numOff+6])<<48 |
+						uint64(g.rodata[entry.numOff+7])<<56
+				}
+			}
+			// Write tag (8 bytes LE)
+			for i := 0; i < 8; i++ {
+				g.rodata = append(g.rodata, byte(tag>>(i*8)))
+			}
+			// Write payload (8 bytes LE)
+			for i := 0; i < 8; i++ {
+				g.rodata = append(g.rodata, byte(payload>>(i*8)))
+			}
+		}
+	}
+}
+
+// collectDataFromStatement walks a statement tree and collects DATA values.
+func (g *basicARM64Gen) collectDataFromStatement(stmt parser.Statement, lineNum int) {
+	switch s := stmt.(type) {
+	case *parser.DataStatement:
+		for _, val := range s.Values {
+			switch v := val.(type) {
+			case *parser.StringLiteral:
+				ref := g.addString(v.Value)
+				g.dataValues = append(g.dataValues, dataEntry{isString: true, strRef: ref, lineNum: lineNum})
+			case *parser.NumberLiteral:
+				off := g.addFloat64(v.Value)
+				g.dataValues = append(g.dataValues, dataEntry{isString: false, numOff: off, lineNum: lineNum})
+			default:
+				fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported DATA value type %T\n", lineNum, val)
+				os.Exit(1)
+			}
+		}
+	case *parser.CompoundStatement:
+		for _, sub := range s.Statements {
+			g.collectDataFromStatement(sub, lineNum)
+		}
 	}
 }
 
@@ -275,11 +536,112 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 			g.addString(s.Prompt)
 		}
 		g.allocVar(s.Variable)
+	case *parser.RandomizeStatement:
+		if s.Seed != nil {
+			g.collectFromExpr(s.Seed)
+		}
+	case *parser.WhileStatement:
+		g.collectFromExpr(s.Condition)
+	case *parser.WendStatement:
+		// nothing to collect
+	case *parser.OnGotoStatement:
+		g.collectFromExpr(s.Expr)
+	case *parser.OnGosubStatement:
+		g.collectFromExpr(s.Expr)
+	case *parser.ReadStatement:
+		for _, target := range s.Targets {
+			g.allocVar(target.Name)
+			for _, idx := range target.Indices {
+				g.collectFromExpr(idx)
+			}
+		}
+	case *parser.DataStatement:
+		// DATA values are collected separately in collectDataFromStatement
+	case *parser.RestoreStatement:
+		// nothing to collect
+	case *parser.DefFnStatement:
+		g.defFns[s.Name] = defFnInfo{params: s.Params, body: s.Body}
+		for _, param := range s.Params {
+			g.allocVar(param)
+		}
+		g.collectFromExpr(s.Body)
+	case *parser.PrintUsingStatement:
+		g.collectFromExpr(s.Format)
+		for _, item := range s.Items {
+			g.collectFromExpr(item)
+		}
+	case *parser.DimStatement:
+		for _, arr := range s.Arrays {
+			ndims := len(arr.Dimensions)
+			isStr := isStringVar(arr.Name)
+			elemSz := 8
+			if isStr {
+				elemSz = 16
+			}
+			heapOff := g.nextVar
+			g.nextVar += 8 * (ndims + 1) // dim sizes + element base pointer
+			g.arrays[arr.Name] = arrayInfo{heapOffset: heapOff, ndims: ndims, isString: isStr, elemSize: elemSz}
+			for _, dim := range arr.Dimensions {
+				g.collectFromExpr(dim)
+			}
+		}
+	case *parser.ArrayAssignStatement:
+		g.ensureArray(s.Name, len(s.Indices))
+		for _, idx := range s.Indices {
+			g.collectFromExpr(idx)
+		}
+		g.collectFromExpr(s.Value)
+	case *parser.OptionBaseStatement:
+		g.optionBase = s.Base
+	case *parser.OnErrorGotoStatement:
+		// nothing to collect
+	case *parser.ErrorStatement:
+		g.collectFromExpr(s.Code)
+	case *parser.ResumeStatement:
+		// nothing to collect
+	case *parser.OpenStatement:
+		g.collectFromExpr(s.Filename)
+		g.collectFromExpr(s.FileNum)
+	case *parser.CloseStatement:
+		for _, fn := range s.FileNums {
+			g.collectFromExpr(fn)
+		}
+	case *parser.PrintFileStatement:
+		g.collectFromExpr(s.FileNum)
+		for _, item := range s.Items {
+			if item.Expr != nil {
+				g.collectFromExpr(item.Expr)
+			}
+		}
+	case *parser.InputFileStatement:
+		g.collectFromExpr(s.FileNum)
+		for _, v := range s.Variables {
+			g.allocVar(v)
+		}
+	case *parser.LineInputFileStatement:
+		g.collectFromExpr(s.FileNum)
+		g.allocVar(s.Variable)
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
 		}
 	}
+}
+
+// ensureArray registers a default array (indices 0..10) if not already known.
+func (g *basicARM64Gen) ensureArray(name string, ndims int) {
+	if _, ok := g.arrays[name]; ok {
+		return
+	}
+	isStr := isStringVar(name)
+	elemSz := 8
+	if isStr {
+		elemSz = 16
+	}
+	heapOff := g.nextVar
+	g.nextVar += 8 * (ndims + 1)
+	g.arrays[name] = arrayInfo{heapOffset: heapOff, ndims: ndims, isString: isStr, elemSize: elemSz}
+	g.defaultArrayInits = append(g.defaultArrayInits, name)
 }
 
 func (g *basicARM64Gen) collectFromExpr(expr parser.Expression) {
@@ -289,13 +651,21 @@ func (g *basicARM64Gen) collectFromExpr(expr parser.Expression) {
 	case *parser.StringLiteral:
 		g.addString(e.Value)
 	case *parser.VariableExpression:
-		g.allocVar(e.Name)
+		if e.Name != "ERR" && e.Name != "ERL" {
+			g.allocVar(e.Name)
+		}
 	case *parser.BinaryExpression:
 		g.collectFromExpr(e.Left)
 		g.collectFromExpr(e.Right)
 	case *parser.UnaryExpression:
 		g.collectFromExpr(e.Operand)
 	case *parser.ArrayAccessExpression:
+		// If not a builtin or DEF FN, treat as array access
+		if !stringBuiltins[e.Name] && !numericBuiltins[e.Name] &&
+			!strings.HasPrefix(e.Name, "FN") &&
+			e.Name != "SPC" && e.Name != "TAB" {
+			g.ensureArray(e.Name, len(e.Indices))
+		}
 		for _, idx := range e.Indices {
 			g.collectFromExpr(idx)
 		}
@@ -340,6 +710,66 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.emit(encMovz(0, X0, 0, 0))
 		g.emit(encMovz(0, X16, 1, 0))
 		g.emit(encSvc(0x80))
+	case *parser.RandomizeStatement:
+		if s.Seed != nil {
+			g.compileExpr(s.Seed, lineNum)
+			g.emit(encFcvtzs(X9, D0))
+		} else {
+			emitMovImm(&g.code, 1, X9, 4357) // default seed
+		}
+		g.emit(encStrUoff64(X9, X20, uint32(g.rndState)))
+	case *parser.WhileStatement:
+		checkAddr := g.pos()
+		g.compileExpr(s.Condition, lineNum)
+		g.emit(encFcmpZero(D0))
+		exitPatch := g.pos()
+		g.emit(0) // B.EQ placeholder — exit loop when condition is false (zero)
+		g.whileStack = append(g.whileStack, whileInfo{checkAddr, exitPatch})
+	case *parser.WendStatement:
+		if len(g.whileStack) == 0 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: WEND without WHILE\n", lineNum)
+			os.Exit(1)
+		}
+		info := g.whileStack[len(g.whileStack)-1]
+		g.whileStack = g.whileStack[:len(g.whileStack)-1]
+		g.emit(encB(info.checkAddr - g.pos()))
+		g.code[info.exitPatch] = encBcond(COND_EQ, g.pos()-info.exitPatch)
+	case *parser.OnGotoStatement:
+		g.compileOnGoto(s, lineNum)
+	case *parser.OnGosubStatement:
+		g.compileOnGosub(s, lineNum)
+	case *parser.DataStatement:
+		// no-op — DATA is collected in pass 1
+	case *parser.ReadStatement:
+		g.compileRead(s, lineNum)
+	case *parser.RestoreStatement:
+		g.compileRestore(s, lineNum)
+	case *parser.DefFnStatement:
+		// no-op — DEF FN is recorded in pass 1
+	case *parser.PrintUsingStatement:
+		g.compilePrintUsing(s, lineNum)
+	case *parser.DimStatement:
+		g.compileDim(s, lineNum)
+	case *parser.ArrayAssignStatement:
+		g.compileArrayAssign(s, lineNum)
+	case *parser.OptionBaseStatement:
+		// no-op — processed in pass 1
+	case *parser.OnErrorGotoStatement:
+		g.compileOnErrorGoto(s, lineNum)
+	case *parser.ErrorStatement:
+		g.compileError(s, lineNum)
+	case *parser.ResumeStatement:
+		g.compileResume(s, lineNum)
+	case *parser.OpenStatement:
+		g.compileOpen(s, lineNum)
+	case *parser.CloseStatement:
+		g.compileClose(s, lineNum)
+	case *parser.PrintFileStatement:
+		g.compilePrintFile(s, lineNum)
+	case *parser.LineInputFileStatement:
+		g.compileLineInputFile(s, lineNum)
+	case *parser.InputFileStatement:
+		g.compileInputFile(s, lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported statement type %T\n", lineNum, stmt)
 		os.Exit(1)
@@ -357,6 +787,215 @@ func (g *basicARM64Gen) compileLet(s *parser.LetStatement, lineNum int) {
 	} else {
 		g.compileExpr(s.Value, lineNum) // result in D0
 		g.emit(encStrFpUoff(D0, X20, uint32(off)))
+	}
+}
+
+// --- DIM ---
+
+// emitDefaultArrayInit emits code to initialize a default (undimensioned) array.
+// It stores a fixed dimension size and allocates element storage.
+func (g *basicARM64Gen) emitDefaultArrayInit(info arrayInfo, dimSize int) {
+	descOff := info.heapOffset
+
+	// Store dimension sizes (all same fixed value)
+	emitMovImm(&g.code, 1, X9, uint64(dimSize))
+	for i := 0; i < info.ndims; i++ {
+		g.emit(encStrUoff64(X9, X20, uint32(descOff+8*i)))
+	}
+
+	// Compute total elements: dimSize^ndims
+	totalElems := 1
+	for i := 0; i < info.ndims; i++ {
+		totalElems *= dimSize
+	}
+	totalBytes := totalElems * info.elemSize
+
+	// Heap check
+	emitMovImm(&g.code, 1, X9, uint64(totalBytes))
+	g.emitHeapCheck(X9)
+
+	// Store element base pointer = X21
+	g.emit(encStrUoff64(X21, X20, uint32(descOff+8*info.ndims)))
+
+	// Bump X21 by total bytes
+	emitMovImm(&g.code, 1, X9, uint64(totalBytes))
+	g.emit(encAddReg(1, X21, X21, X9))
+
+	// Zero-initialize: we rely on BSS being zero-initialized by the OS
+	// Actually, BSS is zero, but bump-allocated space might not be.
+	// For default arrays at startup, X21 points into BSS which IS zero.
+	// So no explicit zeroing needed for default arrays emitted at startup.
+}
+
+func (g *basicARM64Gen) compileDim(s *parser.DimStatement, lineNum int) {
+	for _, arr := range s.Arrays {
+		info := g.arrays[arr.Name]
+		descOff := info.heapOffset
+
+		// Evaluate each dimension and store in descriptor
+		for i, dimExpr := range arr.Dimensions {
+			g.compileExpr(dimExpr, lineNum) // -> D0
+			g.emit(encFcvtzs(X9, D0))
+			// dim_size = evaluated_value + 1 (DIM A(5) means indices 0..5 = 6 elements)
+			g.emit(encAddImm(1, X9, X9, 1, 0))
+			if g.optionBase == 1 {
+				// With BASE 1: DIM A(N) means indices 1..N = N elements, undo the +1
+				g.emit(encSubImm(1, X9, X9, 1, 0))
+			}
+			g.emit(encStrUoff64(X9, X20, uint32(descOff+8*i)))
+		}
+
+		// Compute total elements: product of all dimension sizes
+		g.emit(encLdrUoff64(X9, X20, uint32(descOff))) // X9 = dim1_size
+		for i := 1; i < info.ndims; i++ {
+			g.emit(encLdrUoff64(X10, X20, uint32(descOff+8*i)))
+			// MUL via MADD: X9 = X9 * X10 + XZR
+			g.emit(encMadd(1, X9, X9, X10, XZR))
+		}
+
+		// Total bytes = total_elements * elem_size
+		if info.elemSize == 16 {
+			g.emit(encLsl(1, X9, X9, 4)) // * 16
+		} else {
+			g.emit(encLsl(1, X9, X9, 3)) // * 8
+		}
+
+		// Heap check
+		g.emitHeapCheck(X9)
+
+		// Store element base pointer = X21
+		g.emit(encStrUoff64(X21, X20, uint32(descOff+8*info.ndims)))
+
+		// Save total bytes to stack so we can use it for zeroing
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrUoff64(X9, SP, 0))
+
+		// Bump X21 by total bytes
+		g.emit(encAddReg(1, X21, X21, X9))
+
+		// Zero-initialize: store 0 for all bytes
+		// Use X10 as counter, X11 as base
+		g.emit(encLdrUoff64(X11, X20, uint32(descOff+8*info.ndims))) // element base
+		g.emit(encLdrUoff64(X9, SP, 0))                              // restore total bytes
+		g.emit(encAddImm(1, SP, SP, 16, 0))                          // pop stack
+		g.emit(encMovz(1, X10, 0, 0))                                // counter = 0
+		zeroLoop := g.pos()
+		g.emit(encCmpReg(1, X10, X9))
+		zeroDone := g.pos()
+		g.emit(0) // B.GE done placeholder
+		g.emit(encStrbReg(XZR, X11, X10))
+		g.emit(encAddImm(1, X10, X10, 1, 0))
+		g.emit(encB(zeroLoop - g.pos()))
+		g.code[zeroDone] = encBcond(COND_GE, g.pos()-zeroDone)
+	}
+}
+
+// --- Array Access ---
+
+// compileArrayElementAddr computes the address of an array element into X11.
+// Uses Horner's method for multi-dimensional indexing.
+// Clobbers: X9, X10, X11, D0, and uses stack for saves.
+func (g *basicARM64Gen) compileArrayElementAddr(name string, indices []parser.Expression, info arrayInfo, lineNum int) {
+	descOff := info.heapOffset
+
+	// Evaluate first index
+	g.compileExpr(indices[0], lineNum)
+	g.emit(encFcvtzs(X9, D0)) // X9 = index[0]
+	if g.optionBase == 1 {
+		g.emit(encSubImm(1, X9, X9, 1, 0)) // adjust for base 1
+	}
+
+	// Horner's method for remaining dimensions
+	for i := 1; i < info.ndims; i++ {
+		// Save current accumulated offset to stack
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrUoff64(X9, SP, 0))
+
+		// Evaluate next index
+		g.compileExpr(indices[i], lineNum)
+		g.emit(encFcvtzs(X10, D0)) // X10 = index[i]
+		if g.optionBase == 1 {
+			g.emit(encSubImm(1, X10, X10, 1, 0))
+		}
+
+		// Restore accumulated offset
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+
+		// X9 = X9 * dim_size[i] + X10
+		g.emit(encLdrUoff64(X11, X20, uint32(descOff+8*i))) // dim_size[i]
+		g.emit(encMadd(1, X9, X9, X11, X10))                // X9 = X9*X11 + X10
+	}
+
+	// X9 = linear index. Multiply by element size.
+	if info.elemSize == 16 {
+		g.emit(encLsl(1, X9, X9, 4))
+	} else {
+		g.emit(encLsl(1, X9, X9, 3))
+	}
+
+	// Load element base pointer
+	g.emit(encLdrUoff64(X11, X20, uint32(descOff+8*info.ndims)))
+
+	// X11 = element address
+	g.emit(encAddReg(1, X11, X11, X9))
+}
+
+// compileArrayAccess loads a numeric array element into D0.
+func (g *basicARM64Gen) compileArrayAccess(e *parser.ArrayAccessExpression, info arrayInfo, lineNum int) {
+	g.compileArrayElementAddr(e.Name, e.Indices, info, lineNum)
+	// Load value from [X11]
+	g.emit(encLdrFpUoff(D0, X11, 0))
+}
+
+// compileArrayAccessString loads a string array element into X9=ptr, X10=len.
+func (g *basicARM64Gen) compileArrayAccessString(e *parser.ArrayAccessExpression, info arrayInfo, lineNum int) {
+	g.compileArrayElementAddr(e.Name, e.Indices, info, lineNum)
+	// Load ptr/len from [X11]
+	g.emit(encLdrUoff64(X9, X11, 0))  // ptr
+	g.emit(encLdrUoff64(X10, X11, 8)) // len
+}
+
+// --- Array Assignment ---
+
+func (g *basicARM64Gen) compileArrayAssign(s *parser.ArrayAssignStatement, lineNum int) {
+	info, ok := g.arrays[s.Name]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: unknown array %s\n", lineNum, s.Name)
+		os.Exit(1)
+	}
+
+	if info.isString {
+		// For string arrays: evaluate value first, save to stack, compute address, store
+		g.compileStringExpr(s.Value, lineNum) // X9=ptr, X10=len
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrUoff64(X9, SP, 0))
+		g.emit(encStrUoff64(X10, SP, 8))
+
+		g.compileArrayElementAddr(s.Name, s.Indices, info, lineNum)
+
+		// Pop string value
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encLdrUoff64(X10, SP, 8))
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+
+		// Store to element
+		g.emit(encStrUoff64(X9, X11, 0))
+		g.emit(encStrUoff64(X10, X11, 8))
+	} else {
+		// For numeric arrays: evaluate value first, save to stack, compute address, store
+		g.compileExpr(s.Value, lineNum) // D0
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrFpUoff(D0, SP, 0))
+
+		g.compileArrayElementAddr(s.Name, s.Indices, info, lineNum)
+
+		// Pop value
+		g.emit(encLdrFpUoff(D0, SP, 0))
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+
+		// Store to element
+		g.emit(encStrFpUoff(D0, X11, 0))
 	}
 }
 
@@ -497,23 +1136,6 @@ func (g *basicARM64Gen) compilePrint(s *parser.PrintStatement, lineNum int) {
 	}
 }
 
-// emitWriteStringToFd emits a write(fd, ptr, len) for a rodata string.
-func (g *basicARM64Gen) emitWriteStringToFd(fd int, s string) {
-	ref := g.strings[s]
-	emitMovImm(&g.code, 0, X0, uint64(fd))
-	if ref.offset == 0 {
-		g.emit(encMovReg(1, X1, X19))
-	} else if ref.offset <= 0xFFF {
-		g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
-	} else {
-		emitMovImm(&g.code, 1, X1, uint64(ref.offset))
-		g.emit(encAddReg(1, X1, X19, X1))
-	}
-	emitMovImm(&g.code, 0, X2, uint64(ref.length))
-	g.emit(encMovz(0, X16, 4, 0))
-	g.emit(encSvc(0x80))
-}
-
 // emitHeapCheck checks that X21 + sizeReg would not exceed the heap.
 // Must be called BEFORE bumping X21. Uses X0, X1 as scratch (caller-saved).
 func (g *basicARM64Gen) emitHeapCheck(sizeReg int) {
@@ -523,31 +1145,6 @@ func (g *basicARM64Gen) emitHeapCheck(sizeReg int) {
 	g.emit(encCmpReg(1, X0, X1))                        // compare
 	g.oomPatches = append(g.oomPatches, g.pos())
 	g.emit(0) // placeholder B.GT oom_handler
-}
-
-// emitWriteStringRegs emits write(1, X9, X10) for a string in registers.
-func (g *basicARM64Gen) emitWriteStringRegs() {
-	g.emit(encMovz(0, X0, 1, 0))    // stdout
-	g.emit(encMovReg(1, X1, X9))     // buf ptr
-	g.emit(encMovReg(1, X2, X10))    // len
-	g.emit(encMovz(0, X16, 4, 0))    // write
-	g.emit(encSvc(0x80))
-}
-
-func (g *basicARM64Gen) emitWriteString(s string) {
-	ref := g.strings[s]
-	g.emit(encMovz(0, X0, 1, 0)) // stdout
-	if ref.offset == 0 {
-		g.emit(encMovReg(1, X1, X19))
-	} else if ref.offset <= 0xFFF {
-		g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
-	} else {
-		emitMovImm(&g.code, 1, X1, uint64(ref.offset))
-		g.emit(encAddReg(1, X1, X19, X1))
-	}
-	emitMovImm(&g.code, 0, X2, uint64(ref.length))
-	g.emit(encMovz(0, X16, 4, 0))
-	g.emit(encSvc(0x80))
 }
 
 // --- GOTO ---
@@ -596,6 +1193,166 @@ func (g *basicARM64Gen) compileReturn(lineNum int) {
 	g.emit(encBr(X0))                      // branch to return address
 }
 
+// --- ON GOTO ---
+
+func (g *basicARM64Gen) compileOnGoto(s *parser.OnGotoStatement, lineNum int) {
+	g.compileExpr(s.Expr, lineNum)
+	g.emit(encFcvtzs(X9, D0))
+	// Save X9 to stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+
+	for i, target := range s.Targets {
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encCmpImm(1, X9, uint32(i+1)))
+		skipIdx := g.pos()
+		g.emit(0) // B.NE .skip
+		// Unconditional B to target line
+		if addr, ok := g.lineAddr[target]; ok {
+			g.emit(encB(addr - g.pos()))
+		} else {
+			g.patches = append(g.patches, gotoPatch{g.pos(), target, lineNum})
+			g.emit(0)
+		}
+		g.code[skipIdx] = encBcond(COND_NE, g.pos()-skipIdx)
+	}
+	// Pop stack (fall-through — index out of range)
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+}
+
+// --- ON GOSUB ---
+
+func (g *basicARM64Gen) compileOnGosub(s *parser.OnGosubStatement, lineNum int) {
+	g.compileExpr(s.Expr, lineNum)
+	g.emit(encFcvtzs(X9, D0))
+
+	// Push GOSUB return frame
+	adrIdx := g.pos()
+	g.emit(0) // ADR X0, return_point (placeholder)
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X0, SP, 0))
+
+	// Save index above the return frame
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+
+	for i, target := range s.Targets {
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encCmpImm(1, X9, uint32(i+1)))
+		skipIdx := g.pos()
+		g.emit(0) // B.NE .skip
+		// Pop index slot before branching — RETURN expects only the return frame
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+		if addr, ok := g.lineAddr[target]; ok {
+			g.emit(encB(addr - g.pos()))
+		} else {
+			g.patches = append(g.patches, gotoPatch{g.pos(), target, lineNum})
+			g.emit(0)
+		}
+		g.code[skipIdx] = encBcond(COND_NE, g.pos()-skipIdx)
+	}
+
+	// Pop index slot (fall-through, no GOSUB taken)
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+	// Pop return frame (fall-through, no GOSUB taken)
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+
+	// return_point: patch ADR
+	returnPoint := g.pos()
+	adrByteOff := (returnPoint - adrIdx) * 4
+	g.code[adrIdx] = encAdr(X0, adrByteOff)
+}
+
+// --- READ / RESTORE ---
+
+func (g *basicARM64Gen) compileRead(s *parser.ReadStatement, lineNum int) {
+	// Pre-add error strings
+	g.addString("?Out of DATA")
+	g.addString(" in ")
+	g.addString("\r\n")
+
+	for _, target := range s.Targets {
+		// Load current data pointer index from heap
+		g.emit(encLdrUoff64(X9, X20, uint32(g.dataPtr))) // X9 = current index
+
+		// Bounds check: if index >= len(dataValues), error
+		dataCount := len(g.dataValues)
+		emitMovImm(&g.code, 1, X10, uint64(dataCount))
+		g.emit(encCmpReg(1, X9, X10))
+		errorBranch := g.pos()
+		g.emit(0) // B.GE .error
+
+		// Compute rodata address: table_base + index * 16
+		g.emit(encLsl(1, X11, X9, 4)) // X11 = index * 16
+		if g.dataTableOff <= 0xFFF {
+			g.emit(encAddImm(1, X12, X19, uint32(g.dataTableOff), 0)) // X12 = table base
+		} else {
+			emitMovImm(&g.code, 1, X12, uint64(g.dataTableOff))
+			g.emit(encAddReg(1, X12, X19, X12))
+		}
+		g.emit(encAddReg(1, X12, X12, X11)) // X12 = entry address
+
+		// Load type tag and payload
+		g.emit(encLdrUoff64(X13, X12, 0)) // X13 = type tag (0=num, 1=str)
+		g.emit(encLdrUoff64(X14, X12, 8)) // X14 = payload
+
+		off := g.vars[target.Name]
+		if isStringVar(target.Name) {
+			// String variable: unpack offset (upper 32) and length (lower 32) from payload
+			g.emit(encLsr(1, X11, X14, 32))                          // X11 = rodata offset
+			g.emit(encMovz(0, X15, 0xFFFF, 0))                       // mask lower 32 bits
+			g.emit(encMovk(0, X15, 0xFFFF, 1))                       // X15 = 0xFFFFFFFF
+			g.emit(encAndReg(1, X10, X14, X15))                      // X10 = length
+			g.emit(encAddReg(1, X9, X19, X11))                       // X9 = ptr (rodata base + offset)
+			g.emit(encStrUoff64(X9, X20, uint32(off)))               // store ptr
+			g.emit(encStrUoff64(X10, X20, uint32(off+8)))            // store len
+		} else {
+			// Numeric variable: payload is float64 bits, reinterpret
+			g.emit(encFmovFromGen(D0, X14)) // D0 = value
+			g.emit(encStrFpUoff(D0, X20, uint32(off)))
+		}
+
+		// Increment data pointer and store back
+		g.emit(encLdrUoff64(X9, X20, uint32(g.dataPtr)))
+		g.emit(encAddImm(1, X9, X9, 1, 0))
+		g.emit(encStrUoff64(X9, X20, uint32(g.dataPtr)))
+
+		// Skip past error handler
+		skipBranch := g.pos()
+		g.emit(0) // B .skip
+
+		// .error: print "?Out of DATA in <linenum>" and exit
+		errorAddr := g.pos()
+		g.code[errorBranch] = encBcond(COND_GE, errorAddr-errorBranch)
+		g.emitWriteStringToFd(2, "?Out of DATA")
+		g.emit(encMovz(0, X0, 1, 0))  // exit code 1
+		g.emit(encMovz(0, X16, 1, 0)) // exit syscall
+		g.emit(encSvc(0x80))
+
+		// .skip:
+		g.code[skipBranch] = encB(g.pos() - skipBranch)
+	}
+}
+
+func (g *basicARM64Gen) compileRestore(s *parser.RestoreStatement, lineNum int) {
+	if s.Target == 0 {
+		// RESTORE with no argument: reset to beginning
+		g.emit(encMovz(1, X9, 0, 0))
+		g.emit(encStrUoff64(X9, X20, uint32(g.dataPtr)))
+	} else {
+		// RESTORE with line number: reset to the first DATA item on or after that line
+		idx := 0
+		for i, entry := range g.dataValues {
+			if entry.lineNum >= s.Target {
+				idx = i
+				break
+			}
+		}
+		emitMovImm(&g.code, 1, X9, uint64(idx))
+		g.emit(encStrUoff64(X9, X20, uint32(g.dataPtr)))
+	}
+}
+
 // --- Expression compilation ---
 // Result is always in D0 (float64).
 // Uses D1 as second operand for binary ops.
@@ -618,6 +1375,16 @@ func (g *basicARM64Gen) compileExpr(expr parser.Expression, lineNum int) {
 		os.Exit(1)
 
 	case *parser.VariableExpression:
+		if e.Name == "ERR" {
+			g.emit(encLdrUoff64(X9, X20, uint32(g.errCode)))
+			g.emit(encScvtf(D0, X9))
+			return
+		}
+		if e.Name == "ERL" {
+			g.emit(encLdrUoff64(X9, X20, uint32(g.errLine)))
+			g.emit(encScvtf(D0, X9))
+			return
+		}
 		off := g.vars[e.Name]
 		// LDR D0, [X20, #off]
 		g.emit(encLdrFpUoff(D0, X20, uint32(off)))
@@ -643,7 +1410,11 @@ func (g *basicARM64Gen) compileExpr(expr parser.Expression, lineNum int) {
 		g.compileBinaryExpr(e, lineNum)
 
 	case *parser.ArrayAccessExpression:
-		g.compileBuiltinNumeric(e, lineNum)
+		if info, ok := g.arrays[e.Name]; ok {
+			g.compileArrayAccess(e, info, lineNum)
+		} else {
+			g.compileBuiltinNumeric(e, lineNum)
+		}
 
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported expression type %T\n", lineNum, expr)
@@ -742,7 +1513,7 @@ func (g *basicARM64Gen) compileBinaryExpr(e *parser.BinaryExpression, lineNum in
 		// .ok: normal integer division
 		okAddr := g.pos()
 		g.code[okIdx] = encCbnz(1, X10, okAddr-okIdx)
-		g.emit(encUdiv(1, X9, X9, X10))
+		g.emit(encSdiv(1, X9, X9, X10))
 		g.emit(encScvtf(D0, X9))
 		endAddr := g.pos()
 		g.code[endIdx] = encB(endAddr - endIdx)
@@ -758,16 +1529,34 @@ func (g *basicARM64Gen) compileBinaryExpr(e *parser.BinaryExpression, lineNum in
 		g.emit(0) // B .end
 		okAddr := g.pos()
 		g.code[skipIdx] = encCbnz(1, X10, okAddr-skipIdx)
-		g.emit(encUdiv(1, X11, X9, X10))
+		g.emit(encSdiv(1, X11, X9, X10))
 		g.emit(encMsub(1, X9, X11, X10, X9)) // X9 = X9 - X11*X10
 		g.emit(encScvtf(D0, X9))
 		endAddr := g.pos()
 		g.code[endIdx] = encB(endAddr - endIdx)
+	case "XOR":
+		g.emit(encFcvtzs(X9, D1))  // left → int
+		g.emit(encFcvtzs(X10, D0)) // right → int
+		g.emit(encEor(1, X9, X9, X10))
+		g.emit(encScvtf(D0, X9))
+
+	case "EQV":
+		g.emit(encFcvtzs(X9, D1))
+		g.emit(encFcvtzs(X10, D0))
+		g.emit(encEor(1, X9, X9, X10))
+		g.emit(encOrn(1, X9, XZR, X9)) // MVN = ORN Xd, XZR, Xm
+		g.emit(encScvtf(D0, X9))
+
+	case "IMP":
+		g.emit(encFcvtzs(X9, D1))  // left
+		g.emit(encFcvtzs(X10, D0)) // right
+		g.emit(encOrn(1, X9, X10, X9)) // ORN Xd, Xright, Xleft = NOT left OR right
+		g.emit(encScvtf(D0, X9))
+
 	case "^":
-		// Power — not trivial in pure ARM64 without libm. Use repeated multiply for integer exponents.
-		// For now, unsupported.
-		fmt.Fprintf(os.Stderr, "codegen: line %d: ^ operator not yet supported\n", lineNum)
-		os.Exit(1)
+		// D1 = left (base), D0 = right (exponent)
+		g.emit(0) // BL pow placeholder
+		g.powCalls = append(g.powCalls, g.pos()-1)
 
 	// Comparison operators: result is -1.0 (true) or 0.0 (false)
 	case "=":
@@ -830,7 +1619,11 @@ func (g *basicARM64Gen) compileStringExpr(expr parser.Expression, lineNum int) {
 		}
 
 	case *parser.ArrayAccessExpression:
-		g.compileBuiltinString(e, lineNum)
+		if info, ok := g.arrays[e.Name]; ok {
+			g.compileArrayAccessString(e, info, lineNum)
+		} else {
+			g.compileBuiltinString(e, lineNum)
+		}
 
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string expression type %T\n", lineNum, expr)
@@ -1148,6 +1941,14 @@ func (g *basicARM64Gen) compileBuiltinString(e *parser.ArrayAccessExpression, li
 		g.compileSpaceDollar(e.Indices, lineNum)
 	case "TAB":
 		g.compileTab(e.Indices, lineNum)
+	case "STR$":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: STR$ requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum) // numeric arg → D0
+		g.sprintnumCalls = append(g.sprintnumCalls, g.pos())
+		g.emit(0) // BL sprintnum → X9=ptr, X10=len
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string function %s\n", lineNum, e.Name)
 		os.Exit(1)
@@ -1414,6 +2215,12 @@ func (g *basicARM64Gen) compileTab(args []parser.Expression, lineNum int) {
 // --- Builtin numeric functions (result in D0) ---
 
 func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, lineNum int) {
+	// Check for DEF FN user function calls (name starts with "FN")
+	if strings.HasPrefix(e.Name, "FN") {
+		g.compileDefFnCall(e, lineNum)
+		return
+	}
+
 	switch e.Name {
 	case "LEN":
 		if len(e.Indices) != 1 {
@@ -1432,413 +2239,693 @@ func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, l
 		g.emit(encLdrb(X11, X9, 0))
 		g.emit(encScvtf(D0, X11))
 	case "VAL":
-		// VAL requires runtime number parsing — not yet implemented
-		fmt.Fprintf(os.Stderr, "codegen: line %d: VAL not yet supported in codegen\n", lineNum)
-		os.Exit(1)
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: VAL requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileStringExpr(e.Indices[0], lineNum) // X9=ptr, X10=len
+		g.atofCalls = append(g.atofCalls, g.pos())
+		g.emit(0) // BL atof → D0, X0=error flag
+		// On error, return 0
+		noErr := g.pos()
+		g.emit(0) // CBZ X0, .ok
+		g.emit(encFmovFromGen(D0, XZR)) // D0 = 0.0
+		g.code[noErr] = encCbz(1, X0, g.pos()-noErr)
 	case "INSTR":
-		// INSTR requires runtime string search — not yet implemented
-		fmt.Fprintf(os.Stderr, "codegen: line %d: INSTR not yet supported in codegen\n", lineNum)
-		os.Exit(1)
+		if len(e.Indices) < 2 || len(e.Indices) > 3 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: INSTR requires 2 or 3 arguments\n", lineNum)
+			os.Exit(1)
+		}
+		if len(e.Indices) == 2 {
+			// INSTR(haystack$, needle$): start=0 (0-based internally)
+			// Evaluate haystack → (X9, X10)
+			g.compileStringExpr(e.Indices[0], lineNum)
+			g.emit(encSubImm(1, SP, SP, 16, 0))
+			g.emit(encStrUoff64(X9, SP, 0))
+			g.emit(encStrUoff64(X10, SP, 8))
+			// Evaluate needle → (X9, X10)
+			g.compileStringExpr(e.Indices[1], lineNum)
+			g.emit(encMovReg(1, X3, X9))  // X3 = needle ptr
+			g.emit(encMovReg(1, X4, X10)) // X4 = needle len
+			// Restore haystack
+			g.emit(encLdrUoff64(X1, SP, 0))  // X1 = haystack ptr
+			g.emit(encLdrUoff64(X2, SP, 8))  // X2 = haystack len
+			g.emit(encAddImm(1, SP, SP, 16, 0))
+			g.emit(encMovz(1, X0, 0, 0)) // X0 = start = 0 (0-based)
+		} else {
+			// INSTR(start, haystack$, needle$): start is 1-based
+			// Evaluate start → D0
+			g.compileExpr(e.Indices[0], lineNum)
+			g.emit(encFcvtzs(X0, D0)) // X0 = start (1-based)
+			// Save start
+			g.emit(encSubImm(1, SP, SP, 32, 0))
+			g.emit(encStrUoff64(X0, SP, 16))
+			// Evaluate haystack → (X9, X10)
+			g.compileStringExpr(e.Indices[1], lineNum)
+			g.emit(encStrUoff64(X9, SP, 0))
+			g.emit(encStrUoff64(X10, SP, 8))
+			// Evaluate needle → (X9, X10)
+			g.compileStringExpr(e.Indices[2], lineNum)
+			g.emit(encMovReg(1, X3, X9))  // X3 = needle ptr
+			g.emit(encMovReg(1, X4, X10)) // X4 = needle len
+			// Restore haystack and start
+			g.emit(encLdrUoff64(X1, SP, 0))  // X1 = haystack ptr
+			g.emit(encLdrUoff64(X2, SP, 8))  // X2 = haystack len
+			g.emit(encLdrUoff64(X0, SP, 16)) // X0 = start (1-based)
+			g.emit(encAddImm(1, SP, SP, 32, 0))
+			// Convert from 1-based to 0-based
+			g.emit(encSubsImm(1, X0, X0, 1))
+			// Clamp to 0 if negative
+			g.emit(encMovz(1, X9, 0, 0))
+			g.emit(encCsel(1, X0, X0, X9, COND_GE))
+		}
+		// X0=start(0-based), X1=haystack_ptr, X2=haystack_len, X3=needle_ptr, X4=needle_len
+		g.instrCalls = append(g.instrCalls, g.pos())
+		g.emit(0) // BL instr → D0 = 1-based position (0 if not found)
+	case "SQR":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: SQR requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFsqrt(D0, D0))
+	case "INT":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: INT requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFrintm(D0, D0))
+	case "ABS":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: ABS requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFabs(D0, D0))
+	case "SGN":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: SGN requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		// SGN: -1 if negative, 0 if zero, 1 if positive
+		g.emit(encFcmpZero(D0))
+		negOff := g.addFloat64(-1.0)
+		posOff := g.addFloat64(1.0)
+		g.emit(encLdrFpUoff(D1, X19, uint32(negOff))) // D1 = -1.0
+		g.emit(encLdrFpUoff(D2, X19, uint32(posOff))) // D2 = 1.0
+		g.emit(encFmovFromGen(D0, XZR))                // D0 = 0.0 (default)
+		g.emit(encFcsel(D0, D1, D0, COND_MI))          // if negative, D0 = -1
+		g.emit(encFcsel(D0, D2, D0, COND_GT))          // if positive, D0 = 1
+	case "SIN":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: SIN requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.sinCalls = append(g.sinCalls, g.pos())
+		g.emit(0) // BL sin placeholder
+	case "COS":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: COS requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.cosCalls = append(g.cosCalls, g.pos())
+		g.emit(0) // BL cos placeholder
+	case "TAN":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: TAN requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.tanCalls = append(g.tanCalls, g.pos())
+		g.emit(0) // BL tan placeholder
+	case "ATN":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: ATN requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.atnCalls = append(g.atnCalls, g.pos())
+		g.emit(0) // BL atn placeholder
+	case "EXP":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: EXP requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.expCalls = append(g.expCalls, g.pos())
+		g.emit(0) // BL exp placeholder
+	case "LOG":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: LOG requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.logCalls = append(g.logCalls, g.pos())
+		g.emit(0) // BL log placeholder
+	case "RND":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: RND requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFcvtzs(X9, D0)) // argument as int
+		g.rndCalls = append(g.rndCalls, g.pos())
+		g.emit(0) // BL rnd placeholder
+	case "EOF":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: EOF requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFcvtzs(X9, D0)) // X9 = file number (1-based)
+		g.compileEof(lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported numeric function %s\n", lineNum, e.Name)
 		os.Exit(1)
 	}
 }
 
-// --- Printnum subroutine ---
-// Called via BL. Input: D0 = value to print. Clobbers X0-X15, D0-D4.
-// Prints the float64 value to stdout as a decimal string.
+// --- DEF FN call ---
 
-func (g *basicARM64Gen) emitPrintnumSubroutine() {
-	// STP X29, X30, [SP, #-96]!
-	g.emit(encStpPre64(X29, X30, SP, -96))
-	// MOV X29, SP (ADD X29, SP, #0 — can't use ORR for SP)
-	g.emit(encAddImm(1, X29, SP, 0, 0))
-	// X15 = SP + 16 (output buffer pointer, advances forward)
-	g.emit(encAddImm(1, X15, SP, 16, 0))
+func (g *basicARM64Gen) compileDefFnCall(e *parser.ArrayAccessExpression, lineNum int) {
+	info, ok := g.defFns[e.Name]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: undefined function %s\n", lineNum, e.Name)
+		os.Exit(1)
+	}
+	if len(e.Indices) != len(info.params) {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: %s expects %d args, got %d\n", lineNum, e.Name, len(info.params), len(e.Indices))
+		os.Exit(1)
+	}
 
-	// Check for Inf/NaN: finite * 0 = 0, but Inf * 0 = NaN
-	g.emit(encFmovFromGen(D1, XZR))  // D1 = 0.0
-	g.emit(encFmul(D2, D0, D1))      // D2 = D0 * 0 (NaN if D0 is Inf)
-	g.emit(encFcmp(D2, D2))          // NaN != NaN sets VS flag
-	notInfBranch := g.pos()
-	g.emit(0) // placeholder B.VC .not_inf (VC = ordered = finite)
-	// It's Inf: print sign if negative, print "Inf", return
-	g.emit(encFmovToGen(X9, D0))
-	notNegBranch := g.pos()
-	g.emit(0) // placeholder TBZ X9, #63, .notneg
-	g.emit(encMovz(0, X13, '-', 0))
-	g.emit(encStrb(X13, X15, 0))
+	// Save current values of parameter variables to stack
+	frameSize := len(info.params) * 16
+	if frameSize > 0 {
+		g.emit(encSubImm(1, SP, SP, uint32(frameSize), 0))
+	}
+	for i, param := range info.params {
+		off := g.vars[param]
+		g.emit(encLdrFpUoff(D1, X20, uint32(off)))
+		g.emit(encStrFpUoff(D1, SP, uint32(i*16)))
+	}
+
+	// Evaluate arguments and store to parameter heap offsets
+	for i, arg := range e.Indices {
+		g.compileExpr(arg, lineNum)
+		off := g.vars[info.params[i]]
+		g.emit(encStrFpUoff(D0, X20, uint32(off)))
+	}
+
+	// Compile body expression — result in D0
+	g.compileExpr(info.body, lineNum)
+
+	// Save result to stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrFpUoff(D0, SP, 0))
+
+	// Restore original parameter values from saved frame
+	for i, param := range info.params {
+		off := g.vars[param]
+		g.emit(encLdrFpUoff(D1, SP, uint32(16+i*16)))
+		g.emit(encStrFpUoff(D1, X20, uint32(off)))
+	}
+
+	// Restore result
+	g.emit(encLdrFpUoff(D0, SP, 0))
+	g.emit(encAddImm(1, SP, SP, uint32(16+frameSize), 0))
+}
+
+// --- File I/O (OPEN, CLOSE, PRINT#, LINE INPUT#, INPUT#, EOF) ---
+
+// fileSlotOff returns the heap offset for file slot (1-based file number).
+// Each slot is 24 bytes: fd(8) + mode(8) + peek(8).
+func (g *basicARM64Gen) fileSlotOff(slotIdx int) int {
+	return g.fileTable + (slotIdx-1)*24
+}
+
+// emitLoadFileSlotAddr loads the heap address of a file slot into X11.
+// Input: X9 = file number (1-based). Clobbers X9, X10, X11.
+func (g *basicARM64Gen) emitLoadFileSlotAddr() {
+	// slot offset = fileTable + (X9-1)*24
+	g.emit(encSubImm(1, X9, X9, 1, 0))       // X9 = file_num - 1
+	g.emit(encMovz(1, X10, 24, 0))            // X10 = 24
+	g.emit(encMadd(1, X9, X9, X10, XZR))      // X9 = (file_num-1) * 24
+	emitMovImm(&g.code, 1, X10, uint64(g.fileTable))
+	g.emit(encAddReg(1, X9, X9, X10))          // X9 = fileTable + offset
+	g.emit(encAddReg(1, X11, X20, X9))         // X11 = heap_base + slot_offset
+}
+
+func (g *basicARM64Gen) compileOpen(s *parser.OpenStatement, lineNum int) {
+	// Evaluate filename string → (X9=ptr, X10=len)
+	g.compileStringExpr(s.Filename, lineNum)
+	// Save filename ptr/len to stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+	g.emit(encStrUoff64(X10, SP, 8))
+
+	// Evaluate file number → X9
+	g.compileExpr(s.FileNum, lineNum)
+	g.emit(encFcvtzs(X9, D0)) // X9 = file number (1-based)
+
+	// Save file number
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+
+	// Restore filename ptr/len → X11=ptr, X12=len
+	g.emit(encLdrUoff64(X11, SP, 16))
+	g.emit(encLdrUoff64(X12, SP, 24))
+
+	// Copy filename to heap as null-terminated C string
+	// Alloc len+1 bytes from string area (X21)
+	g.emit(encAddImm(1, X13, X12, 1, 0)) // X13 = len+1
+	g.emit(encMovReg(1, X14, X21))         // X14 = dest ptr (alloc start)
+
+	// Copy bytes
+	g.emit(encMovz(1, X15, 0, 0)) // index
+	copyLoop := g.pos()
+	g.emit(encCmpReg(1, X15, X12))
+	copyDone := g.pos()
+	g.emit(0) // B.GE .done
+	g.emit(encLdrbReg(X0, X11, X15))
+	g.emit(encStrbReg(X0, X14, X15))
 	g.emit(encAddImm(1, X15, X15, 1, 0))
-	notNegAddr := g.pos()
-	g.code[notNegBranch] = encTbz(X9, 63, notNegAddr-notNegBranch)
-	// Write "Inf"
-	g.emit(encMovz(0, X13, 'I', 0))
-	g.emit(encStrb(X13, X15, 0))
-	g.emit(encAddImm(1, X15, X15, 1, 0))
-	g.emit(encMovz(0, X13, 'n', 0))
-	g.emit(encStrb(X13, X15, 0))
-	g.emit(encAddImm(1, X15, X15, 1, 0))
-	g.emit(encMovz(0, X13, 'f', 0))
-	g.emit(encStrb(X13, X15, 0))
-	g.emit(encAddImm(1, X15, X15, 1, 0))
-	// Write to stdout
-	g.emit(encMovz(0, X0, 1, 0))          // fd = 1 (stdout)
-	g.emit(encAddImm(1, X1, SP, 16, 0))   // buf = SP+16
-	g.emit(encSubReg(1, X2, X15, X1))     // len = X15 - X1
-	g.emit(encMovz(0, X16, 4, 0))         // write syscall
+	g.emit(encB(copyLoop - g.pos()))
+	g.code[copyDone] = encBcond(COND_GE, g.pos()-copyDone)
+
+	// Null terminate
+	g.emit(encStrbReg(XZR, X14, X12))
+	// Bump allocator
+	g.emit(encAddReg(1, X21, X21, X13))
+
+	// X14 = filename C string address
+	// Now call open syscall
+	// Determine flags based on mode
+	var flags uint64
+	switch s.Mode {
+	case "INPUT":
+		flags = 0 // O_RDONLY
+	case "OUTPUT":
+		flags = 0x601 // O_WRONLY | O_CREAT | O_TRUNC
+	case "APPEND":
+		flags = 0x209 // O_WRONLY | O_CREAT | O_APPEND
+	default:
+		flags = 0 // default to read
+	}
+
+	// syscall open: X0=path, X1=flags, X2=mode, X16=5
+	g.emit(encMovReg(1, X0, X14))                  // path
+	emitMovImm(&g.code, 1, X1, flags)              // flags
+	emitMovImm(&g.code, 1, X2, 0x1A4)              // mode = 0644
+	g.emit(encMovz(0, X16, 5, 0))                  // open syscall
 	g.emit(encSvc(0x80))
-	// Epilogue: LDP X29, X30, [SP], #96; RET
-	g.emit(encLdpPost64(X29, X30, SP, 96))
-	g.emit(encRet())
-	// .not_inf:
-	g.code[notInfBranch] = encBcond(COND_VC, g.pos()-notInfBranch)
+	// X0 = fd (or negative on error)
 
-	// Handle sign: FMOV X9, D0; TBZ X9, #63, .nonneg
-	g.emit(encFmovToGen(X9, D0))
-	nonnegBranch := g.pos()
-	g.emit(0) // placeholder TBZ
-	// Negative: negate, write '-'
-	g.emit(encFneg(D0, D0))
-	g.emit(encMovz(0, X13, '-', 0))
-	g.emit(encStrb(X13, X15, 0))
-	g.emit(encAddImm(1, X15, X15, 1, 0))
-	// .nonneg:
-	g.code[nonnegBranch] = encTbz(X9, 63, g.pos()-nonnegBranch)
+	// Restore file number
+	g.emit(encLdrUoff64(X9, SP, 0))
+	g.emit(encAddImm(1, SP, SP, 32, 0)) // pop both frames
 
-	// Split integer and fractional parts
-	// FCVTZS X9, D0 — integer part
+	// Compute slot address: X11 = heap + fileTable + (filenum-1)*24
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X0, SP, 0)) // save fd
+	g.emitLoadFileSlotAddr()         // X11 = slot addr
+	g.emit(encLdrUoff64(X0, SP, 0)) // restore fd
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+
+	// Store fd in slot
+	g.emit(encStrUoff64(X0, X11, 0))
+
+	// Store mode: 1=INPUT, 2=OUTPUT, 3=APPEND
+	var modeVal uint64
+	switch s.Mode {
+	case "INPUT":
+		modeVal = 1
+	case "OUTPUT":
+		modeVal = 2
+	case "APPEND":
+		modeVal = 3
+	default:
+		modeVal = 1
+	}
+	emitMovImm(&g.code, 1, X9, modeVal)
+	g.emit(encStrUoff64(X9, X11, 8))
+
+	// Store peek = -1 (no peek)
+	g.emit(encOrn(1, X9, XZR, XZR)) // X9 = -1
+	g.emit(encStrUoff64(X9, X11, 16))
+}
+
+func (g *basicARM64Gen) compileClose(s *parser.CloseStatement, lineNum int) {
+	for _, fnExpr := range s.FileNums {
+		g.compileExpr(fnExpr, lineNum)
+		g.emit(encFcvtzs(X9, D0)) // X9 = file number
+
+		// Load slot address
+		g.emitLoadFileSlotAddr() // X11 = slot addr
+
+		// Load fd
+		g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
+		// syscall close
+		g.emit(encMovz(0, X16, 6, 0))
+		g.emit(encSvc(0x80))
+
+		// Reload slot (X11 was clobbered by syscall? No — syscall only clobbers X0, X16, flags)
+		// Actually, syscall preserves X1-X15, X19-X28. X11 should be fine.
+		// Mark slot as closed: fd=-1, mode=0, peek=-1
+		g.emit(encOrn(1, X9, XZR, XZR)) // X9 = -1
+		g.emit(encStrUoff64(X9, X11, 0))    // fd = -1
+		g.emit(encStrUoff64(XZR, X11, 8))   // mode = 0
+		g.emit(encStrUoff64(X9, X11, 16))   // peek = -1
+	}
+}
+
+func (g *basicARM64Gen) compilePrintFile(s *parser.PrintFileStatement, lineNum int) {
+	// Evaluate file number, load fd, save to stack
+	g.compileExpr(s.FileNum, lineNum)
 	g.emit(encFcvtzs(X9, D0))
-	// SCVTF D1, X9 — convert back
-	g.emit(encScvtf(D1, X9))
-	// FSUB D2, D0, D1 — fractional part
-	g.emit(encFsub(D2, D0, D1))
 
-	// Format integer part reversed into scratch buffer at [SP+64..SP+83]
-	// X10 = SP+64 (scratch), X11 = digit count, X12 = 10
-	g.emit(encAddImm(1, X10, SP, 64, 0))
-	g.emit(encMovz(1, X11, 0, 0))
-	g.emit(encMovz(1, X12, 10, 0))
+	g.emitLoadFileSlotAddr() // X11 = slot addr
+	g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
 
-	// CBZ X9, .zero
-	zeroBranch := g.pos()
-	g.emit(0) // placeholder
+	// Save fd on stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X0, SP, 0))
 
-	// .intloop:
-	intloopAddr := g.pos()
-	// CBZ X9, .copyint
-	copyintBranch := g.pos()
-	g.emit(0) // placeholder
-	// UDIV X13, X9, X12
-	g.emit(encUdiv(1, X13, X9, X12))
-	// MSUB X14, X13, X12, X9 (remainder)
-	g.emit(encMsub(1, X14, X13, X12, X9))
-	// ADD W14, W14, #'0'
-	g.emit(encAddImm(0, X14, X14, '0', 0))
-	// Store digit at [X10+X11]: use X0 as temp address
-	g.emit(encAddReg(1, X0, X10, X11))
-	g.emit(encStrb(X14, X0, 0))
-	// X11++
-	g.emit(encAddImm(1, X11, X11, 1, 0))
-	// X9 = X13 (quotient)
-	g.emit(encMovReg(1, X9, X13))
-	// B .intloop
-	g.emit(encB(intloopAddr - g.pos()))
+	trailingNewline := true
+	for _, item := range s.Items {
+		if item.Expr != nil {
+			if sl, ok := item.Expr.(*parser.StringLiteral); ok {
+				// Write string literal to fd
+				g.emit(encLdrUoff64(X0, SP, 0)) // fd
+				ref := g.strings[sl.Value]
+				if ref.offset == 0 {
+					g.emit(encMovReg(1, X1, X19))
+				} else if ref.offset <= 0xFFF {
+					g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
+				} else {
+					emitMovImm(&g.code, 1, X1, uint64(ref.offset))
+					g.emit(encAddReg(1, X1, X19, X1))
+				}
+				emitMovImm(&g.code, 1, X2, uint64(ref.length))
+				g.emit(encMovz(0, X16, 4, 0))
+				g.emit(encSvc(0x80))
+			} else if isStringExpr(item.Expr) {
+				g.compileStringExpr(item.Expr, lineNum)
+				// Write (X9, X10) to fd
+				g.emit(encLdrUoff64(X0, SP, 0)) // fd
+				g.emit(encMovReg(1, X1, X9))
+				g.emit(encMovReg(1, X2, X10))
+				g.emit(encMovz(0, X16, 4, 0))
+				g.emit(encSvc(0x80))
+			} else {
+				// Numeric expression: evaluate to D0, call printnumFile with fd
+				g.compileExpr(item.Expr, lineNum)
+				g.emit(encLdrUoff64(X9, SP, 0)) // X9 = fd (passed to subroutine)
+				g.printnumFileCalls = append(g.printnumFileCalls, g.pos())
+				g.emit(0) // BL printnumFile placeholder
+			}
+		}
+		if item.Separator == ";" {
+			trailingNewline = false
+		} else if item.Separator == "," {
+			// Write tab to fd
+			g.emit(encLdrUoff64(X0, SP, 0)) // fd
+			ref := g.strings["\t"]
+			if ref.offset <= 0xFFF {
+				g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
+			} else {
+				emitMovImm(&g.code, 1, X1, uint64(ref.offset))
+				g.emit(encAddReg(1, X1, X19, X1))
+			}
+			g.emit(encMovz(0, X2, 1, 0))
+			g.emit(encMovz(0, X16, 4, 0))
+			g.emit(encSvc(0x80))
+			trailingNewline = false
+		} else {
+			trailingNewline = true
+		}
+	}
+	if trailingNewline {
+		// Write newline to fd
+		g.emit(encLdrUoff64(X0, SP, 0)) // fd
+		ref := g.strings["\n"]
+		if ref.offset <= 0xFFF {
+			g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
+		} else {
+			emitMovImm(&g.code, 1, X1, uint64(ref.offset))
+			g.emit(encAddReg(1, X1, X19, X1))
+		}
+		g.emit(encMovz(0, X2, 1, 0))
+		g.emit(encMovz(0, X16, 4, 0))
+		g.emit(encSvc(0x80))
+	}
 
-	// .zero: store '0', count = 1
-	zeroAddr := g.pos()
-	g.code[zeroBranch] = encCbz(1, X9, zeroAddr-zeroBranch)
-	g.emit(encMovz(0, X14, '0', 0))
-	g.emit(encStrb(X14, X10, 0))
-	g.emit(encMovz(1, X11, 1, 0))
-
-	// .copyint: reverse digits from scratch [X10..X10+X11-1] into output [X15..]
-	copyintAddr := g.pos()
-	g.code[copyintBranch] = encCbz(1, X9, copyintAddr-copyintBranch)
-	// X13 = X11 - 1 (index from end of reversed digits)
-	g.emit(encSubImm(1, X13, X11, 1, 0))
-	// .revloop:
-	revloopAddr := g.pos()
-	// Load digit from [X10+X13]
-	g.emit(encAddReg(1, X0, X10, X13))
-	g.emit(encLdrb(X14, X0, 0))
-	// Store to [X15]
-	g.emit(encStrb(X14, X15, 0))
-	g.emit(encAddImm(1, X15, X15, 1, 0))
-	// SUBS X13, X13, #1
-	g.emit(encSubsImm(1, X13, X13, 1))
-	// B.GE .revloop
-	g.emit(encBcond(COND_GE, revloopAddr-g.pos()))
-
-	// Check fractional part: FCMP D2, #0.0; B.EQ .write
-	g.emit(encFcmpZero(D2))
-	writeBranch := g.pos()
-	g.emit(0) // placeholder B.EQ
-
-	// Add decimal point
-	g.emit(encMovz(0, X13, '.', 0))
-	g.emit(encStrb(X13, X15, 0))
-	g.emit(encAddImm(1, X15, X15, 1, 0))
-
-	// Save frac start position for trailing zero trimming
-	g.emit(encMovReg(1, X3, X15)) // X3 = frac digit start
-
-	// Up to 9 fractional digits
-	g.emit(encMovz(1, X11, 9, 0))
-
-	// .fracloop:
-	fracloopAddr := g.pos()
-	fracExitBranch := g.pos()
-	g.emit(0) // placeholder CBZ X11
-
-	// D2 *= 10: MOV X13, #10; SCVTF D3, X13; FMUL D2, D2, D3
-	g.emit(encMovz(1, X13, 10, 0))
-	g.emit(encScvtf(D3, X13))
-	g.emit(encFmul(D2, D2, D3))
-	// digit = FCVTZS X13, D2
-	g.emit(encFcvtzs(X13, D2))
-	// D2 -= digit: SCVTF D4, X13; FSUB D2, D2, D4
-	g.emit(encScvtf(D4, X13))
-	g.emit(encFsub(D2, D2, D4))
-	// Store ASCII digit
-	g.emit(encAddImm(0, X13, X13, '0', 0))
-	g.emit(encStrb(X13, X15, 0))
-	g.emit(encAddImm(1, X15, X15, 1, 0))
-	// X11--
-	g.emit(encSubImm(1, X11, X11, 1, 0))
-	// B .fracloop
-	g.emit(encB(fracloopAddr - g.pos()))
-
-	// .fracexit:
-	fracExitAddr := g.pos()
-	g.code[fracExitBranch] = encCbz(1, X11, fracExitAddr-fracExitBranch)
-
-	// Trim trailing zeros: back up X15 while [X15-1] == '0'
-	trimloopAddr := g.pos()
-	g.emit(encSubImm(1, X15, X15, 1, 0))
-	g.emit(encLdrb(X13, X15, 0))
-	g.emit(encCmpImm(0, X13, '0'))
-	g.emit(encBcond(COND_EQ, trimloopAddr-g.pos()))
-	// If we hit '.', also remove it
-	g.emit(encCmpImm(0, X13, '.'))
-	trimDotBranch := g.pos()
-	g.emit(0) // placeholder B.EQ .write
-	// Keep the last non-'0' char
-	g.emit(encAddImm(1, X15, X15, 1, 0))
-
-	// .write:
-	writeAddr := g.pos()
-	g.code[writeBranch] = encBcond(COND_EQ, writeAddr-writeBranch)
-	g.code[trimDotBranch] = encBcond(COND_EQ, writeAddr-trimDotBranch)
-
-	// write(1, buf, len)
-	g.emit(encAddImm(1, X1, SP, 16, 0))     // X1 = buffer start
-	g.emit(encSubReg(1, X2, X15, X1))        // X2 = length
-	g.emit(encMovz(0, X0, 1, 0))             // stdout
-	g.emit(encMovz(0, X16, 4, 0))            // write
-	g.emit(encSvc(0x80))
-
-	// Epilogue
-	g.emit(encLdpPost64(X29, X30, SP, 96))
-	g.emit(encRet())
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop fd frame
 }
 
-// --- Readline subroutine ---
-// Reads a line from stdin into the string heap area.
-// Returns: X9 = pointer to line, X10 = length (excluding newline).
-// Bumps X21 by the bytes read. Clobbers X0-X3, X9-X15.
+func (g *basicARM64Gen) compileLineInputFile(s *parser.LineInputFileStatement, lineNum int) {
+	// Evaluate file number, get fd
+	g.compileExpr(s.FileNum, lineNum)
+	g.emit(encFcvtzs(X9, D0))
 
-func (g *basicARM64Gen) emitReadlineSubroutine() {
-	g.emit(encStpPre64(X29, X30, SP, -32))
-	g.emit(encAddImm(1, X29, SP, 0, 0))
+	g.emitLoadFileSlotAddr() // X11 = slot addr
+	g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
 
-	// X13 = start of allocation (X21), X14 = byte count
-	g.emit(encMovReg(1, X13, X21))
-	g.emit(encMovz(1, X14, 0, 0))
+	// Save slot addr on stack for peek byte handling
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X11, SP, 0)) // save slot addr
 
-	// .readloop:
-	readLoop := g.pos()
-	// read(0, X21, 1) — read one byte into current X21 position
-	g.emit(encMovz(0, X0, 0, 0))   // stdin
-	g.emit(encMovReg(1, X1, X21))   // buffer = current alloc pointer
-	g.emit(encMovz(0, X2, 1, 0))   // count = 1
-	g.emit(encMovz(0, X16, 3, 0))  // read syscall
-	g.emit(encSvc(0x80))
+	// Call readlineFile(X0=fd) → (X9=ptr, X10=len)
+	g.readlineFileCalls = append(g.readlineFileCalls, g.pos())
+	g.emit(0) // BL readlineFile placeholder
 
-	// Check if read returned 0 (EOF)
-	cbzEof := g.pos()
-	g.emit(0) // placeholder CBZ X0, .done
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop slot frame
 
-	// Check if byte is '\n'
-	g.emit(encLdrb(X15, X21, 0))
-	g.emit(encCmpImm(0, X15, '\n'))
-	newlineBranch := g.pos()
-	g.emit(0) // placeholder B.EQ .done
-
-	// Not newline: advance pointer and counter
-	g.emit(encAddImm(1, X21, X21, 1, 0))
-	g.emit(encAddImm(1, X14, X14, 1, 0))
-
-	// Check heap overflow before next read
-	g.emit(encSubReg(1, X0, X21, X20))
-	emitMovImm(&g.code, 1, X1, uint64(g.heapSize))
-	g.emit(encCmpReg(1, X0, X1))
-	g.oomPatches = append(g.oomPatches, g.pos())
-	g.emit(0) // B.GT oom
-
-	g.emit(encB(readLoop - g.pos()))
-
-	// .done:
-	doneAddr := g.pos()
-	g.code[cbzEof] = encCbz(1, X0, doneAddr-cbzEof)
-	g.code[newlineBranch] = encBcond(COND_EQ, doneAddr-newlineBranch)
-
-	// Result: X9 = line start, X10 = length
-	g.emit(encMovReg(1, X9, X13))
-	g.emit(encMovReg(1, X10, X14))
-
-	g.emit(encLdpPost64(X29, X30, SP, 32))
-	g.emit(encRet())
+	// Store to string variable
+	off := g.vars[s.Variable]
+	g.emit(encStrUoff64(X9, X20, uint32(off)))
+	g.emit(encStrUoff64(X10, X20, uint32(off+8)))
 }
 
-// --- Atof subroutine ---
-// Converts a decimal string to float64.
-// Input: X9 = string ptr, X10 = string len. Output: D0.
-// Handles optional leading '-', integer part, optional '.' + fractional part.
-// Clobbers X0-X3, X9-X15, D0-D4.
+func (g *basicARM64Gen) compileInputFile(s *parser.InputFileStatement, lineNum int) {
+	// Evaluate file number, get fd
+	g.compileExpr(s.FileNum, lineNum)
+	g.emit(encFcvtzs(X9, D0))
 
-func (g *basicARM64Gen) emitAtofSubroutine() {
-	g.emit(encStpPre64(X29, X30, SP, -16))
-	g.emit(encAddImm(1, X29, SP, 0, 0))
+	g.emitLoadFileSlotAddr() // X11 = slot addr
+	g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
 
-	// D0 = 0.0 (accumulator), X11 = index, X12 = sign, X3 = digit count
+	// Save fd and slot addr
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X0, SP, 0))  // fd
+	g.emit(encStrUoff64(X11, SP, 8)) // slot addr
+
+	for _, varName := range s.Variables {
+		// Call readlineFile(fd) → (X9=ptr, X10=len)
+		g.emit(encLdrUoff64(X0, SP, 0)) // fd
+		g.readlineFileCalls = append(g.readlineFileCalls, g.pos())
+		g.emit(0) // BL readlineFile placeholder
+
+		off := g.vars[varName]
+		if isStringVar(varName) {
+			g.emit(encStrUoff64(X9, X20, uint32(off)))
+			g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+		} else {
+			// Parse number from string
+			g.atofCalls = append(g.atofCalls, g.pos())
+			g.emit(0) // BL atof → D0
+			g.emit(encStrFpUoff(D0, X20, uint32(off)))
+		}
+	}
+
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop frame
+}
+
+// compileEof: X9 = file number (1-based), result in D0 (-1 if EOF, 0 if not)
+func (g *basicARM64Gen) compileEof(lineNum int) {
+	// Compute slot address
+	g.emitLoadFileSlotAddr() // X11 = slot addr
+
+	// Check peek byte first — if >= 0, not EOF
+	g.emit(encLdrUoff64(X12, X11, 16)) // X12 = peek byte
+
+	// Save X11 (slot addr)
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X11, SP, 0))
+
+	// If peek >= 0, not EOF
+	// Check sign bit: TBZ X12, #63, .not_eof (bit 63 = 0 means positive, meaning we have a peek byte)
+	notEofBranch := g.pos()
+	g.emit(0) // TBZ X12, #63, .not_eof
+
+	// No peek byte — try reading one byte from fd
+	g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
+	// read(fd, buf, 1) — use a byte on the stack as buffer
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encMovReg(1, X1, SP)) // buffer = SP
+	g.emit(encMovz(0, X2, 1, 0))  // count = 1
+	g.emit(encMovz(0, X16, 3, 0)) // read syscall
+	g.emit(encSvc(0x80))
+
+	// X0 = bytes read (0 = EOF, 1 = got a byte)
+	eofBranch := g.pos()
+	g.emit(0) // CBZ X0, .eof
+
+	// Got a byte — store as peek byte in slot
+	g.emit(encLdrb(X12, SP, 0)) // X12 = the byte
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop read buffer
+	g.emit(encLdrUoff64(X11, SP, 0)) // restore slot addr
+	g.emit(encStrUoff64(X12, X11, 16)) // store peek byte
+
+	// Not EOF: D0 = 0
+	notEofAddr := g.pos()
+	g.code[notEofBranch] = encTbz(X12, 63, notEofAddr-notEofBranch)
 	g.emit(encFmovFromGen(D0, XZR))
-	g.emit(encMovz(1, X11, 0, 0))
-	g.emit(encMovz(1, X12, 0, 0))
-	g.emit(encMovz(1, X3, 0, 0)) // digit count = 0
+	endBranch := g.pos()
+	g.emit(0) // B .end
 
-	// Skip leading spaces
-	skipSpaceLoop := g.pos()
-	g.emit(encCmpReg(1, X11, X10))
-	skipSpaceDone := g.pos()
-	g.emit(0) // B.GE .done (empty string → 0)
-	g.emit(encLdrbReg(X13, X9, X11))
-	g.emit(encCmpImm(0, X13, ' '))
-	skipSpaceNotSpace := g.pos()
-	g.emit(0) // B.NE .check_sign
-	g.emit(encAddImm(1, X11, X11, 1, 0))
-	g.emit(encB(skipSpaceLoop - g.pos()))
+	// .eof: D0 = -1
+	eofAddr := g.pos()
+	g.code[eofBranch] = encCbz(1, X0, eofAddr-eofBranch)
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop read buffer
+	trueOff := g.addFloat64(-1.0)
+	g.emit(encLdrFpUoff(D0, X19, uint32(trueOff)))
 
-	// .check_sign:
-	checkSignAddr := g.pos()
-	g.code[skipSpaceNotSpace] = encBcond(COND_NE, checkSignAddr-skipSpaceNotSpace)
+	// .end:
+	endAddr := g.pos()
+	g.code[endBranch] = encB(endAddr - endBranch)
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop saved X11
+}
 
-	// Check for '-'
-	g.emit(encCmpImm(0, X13, '-'))
-	notMinus := g.pos()
-	g.emit(0) // B.NE .check_plus
-	g.emit(encMovz(1, X12, 1, 0)) // sign = negative
-	g.emit(encAddImm(1, X11, X11, 1, 0))
-	minusDone := g.pos()
-	g.emit(0) // B .int_part
+// --- ON ERROR GOTO / ERROR / RESUME ---
 
-	// .check_plus:
-	checkPlusAddr := g.pos()
-	g.code[notMinus] = encBcond(COND_NE, checkPlusAddr-notMinus)
-	g.emit(encCmpImm(0, X13, '+'))
-	notPlus := g.pos()
-	g.emit(0) // B.NE .int_part
-	g.emit(encAddImm(1, X11, X11, 1, 0))
+func (g *basicARM64Gen) compileOnErrorGoto(s *parser.OnErrorGotoStatement, lineNum int) {
+	if s.Target == 0 {
+		// ON ERROR GOTO 0: disable error handler — store 0
+		g.emit(encStrUoff64(XZR, X20, uint32(g.errorTarget)))
+	} else {
+		// Store the instruction address of the target line into errorTarget.
+		// Use ADR X9, <target> to compute the absolute address at runtime.
+		if addr, ok := g.lineAddr[s.Target]; ok {
+			adrIdx := g.pos()
+			g.emit(0) // placeholder ADR X9, target
+			byteOff := (addr - adrIdx) * 4
+			g.code[adrIdx] = encAdr(X9, byteOff)
+		} else {
+			// Forward reference — patch after all lines are compiled
+			adrIdx := g.pos()
+			g.emit(0) // placeholder ADR X9
+			g.onErrorPatches = append(g.onErrorPatches, onErrorPatch{adrIdx, s.Target, lineNum})
+		}
+		g.emit(encStrUoff64(X9, X20, uint32(g.errorTarget)))
+	}
+}
 
-	// .int_part: parse integer digits, D0 = D0 * 10 + digit
-	intPartAddr := g.pos()
-	g.code[minusDone] = encB(intPartAddr - minusDone)
-	g.code[notPlus] = encBcond(COND_NE, intPartAddr-notPlus)
+func (g *basicARM64Gen) compileError(s *parser.ErrorStatement, lineNum int) {
+	// Evaluate error code → D0 → X0
+	g.compileExpr(s.Code, lineNum)
+	g.emit(encFcvtzs(X0, D0)) // X0 = error code
 
-	intLoop := g.pos()
-	g.emit(encCmpReg(1, X11, X10))
-	intDone := g.pos()
-	g.emit(0) // B.GE .apply_sign
-	g.emit(encLdrbReg(X13, X9, X11))
-	// Check if digit: X13 - '0' < 10
-	g.emit(encSubImm(0, X14, X13, '0', 0)) // X14 = char - '0'
-	g.emit(encCmpImm(0, X14, 10))
-	notDigit := g.pos()
-	g.emit(0) // B.HS .check_dot (unsigned: handles char < '0')
-	// D0 = D0 * 10 + digit
-	g.emit(encMovz(1, X15, 10, 0))
-	g.emit(encScvtf(D1, X15))       // D1 = 10.0
-	g.emit(encFmul(D0, D0, D1))     // D0 *= 10
-	g.emit(encScvtf(D2, X14))       // D2 = digit
-	g.emit(encFadd(D0, D0, D2))     // D0 += digit
-	g.emit(encAddImm(1, X3, X3, 1, 0)) // digit count++
-	g.emit(encAddImm(1, X11, X11, 1, 0))
-	g.emit(encB(intLoop - g.pos()))
+	// X1 = line number (compile-time constant)
+	emitMovImm(&g.code, 1, X1, uint64(lineNum))
 
-	// .check_dot: is it '.'?
-	checkDotAddr := g.pos()
-	g.code[notDigit] = encBcond(COND_HS, checkDotAddr-notDigit)
-	g.emit(encCmpImm(0, X13, '.'))
-	applySignBranch := g.pos()
-	g.emit(0) // B.NE .apply_sign (not a digit or dot → done)
-	g.emit(encAddImm(1, X11, X11, 1, 0)) // skip '.'
+	// ADR X2, <this line start> — for RESUME (retry from start of this line)
+	lineStart := g.lineAddr[lineNum]
+	adrResumeIdx := g.pos()
+	g.emit(0) // placeholder ADR X2
+	byteOff := (lineStart - adrResumeIdx) * 4
+	g.code[adrResumeIdx] = encAdr(X2, byteOff)
 
-	// .frac_part: D3 = divisor (starts at 10, multiplied by 10 each digit)
-	g.emit(encMovz(1, X15, 10, 0))
-	g.emit(encScvtf(D3, X15)) // D3 = 10.0
+	// ADR X3, <after BL> — for RESUME NEXT
+	adrNextIdx := g.pos()
+	g.emit(0) // placeholder ADR X3
 
-	fracLoop := g.pos()
-	g.emit(encCmpReg(1, X11, X10))
-	fracDone := g.pos()
-	g.emit(0) // B.GE .apply_sign
-	g.emit(encLdrbReg(X13, X9, X11))
-	g.emit(encSubImm(0, X14, X13, '0', 0))
-	g.emit(encCmpImm(0, X14, 10))
-	fracNotDigit := g.pos()
-	g.emit(0) // B.HS .apply_sign (unsigned: non-digit ends fraction)
-	// D0 += digit / D3
-	g.emit(encScvtf(D2, X14))       // D2 = digit
-	g.emit(encFdiv(D2, D2, D3))     // D2 = digit / divisor
-	g.emit(encFadd(D0, D0, D2))     // D0 += fraction
-	g.emit(encAddImm(1, X3, X3, 1, 0)) // digit count++
-	// D3 *= 10 (increase divisor)
-	g.emit(encMovz(1, X15, 10, 0))
-	g.emit(encScvtf(D4, X15))
-	g.emit(encFmul(D3, D3, D4))
-	g.emit(encAddImm(1, X11, X11, 1, 0))
-	g.emit(encB(fracLoop - g.pos()))
+	// BL error_dispatch
+	g.errorDispatchCalls = append(g.errorDispatchCalls, g.pos())
+	g.emit(0) // placeholder BL error_dispatch
 
-	// .apply_sign:
-	applySignAddr := g.pos()
-	g.code[skipSpaceDone] = encBcond(COND_GE, applySignAddr-skipSpaceDone)
-	g.code[intDone] = encBcond(COND_GE, applySignAddr-intDone)
-	g.code[applySignBranch] = encBcond(COND_NE, applySignAddr-applySignBranch)
-	g.code[fracDone] = encBcond(COND_GE, applySignAddr-fracDone)
-	g.code[fracNotDigit] = encBcond(COND_HS, applySignAddr-fracNotDigit)
+	// Patch ADR X3 to point here (after the BL)
+	afterBL := g.pos()
+	g.code[adrNextIdx] = encAdr(X3, (afterBL-adrNextIdx)*4)
+}
 
-	// If sign is negative, negate D0
-	noBranch := g.pos()
-	g.emit(0) // CBZ X12, .check_digits
-	g.emit(encFneg(D0, D0))
+func (g *basicARM64Gen) compileResume(s *parser.ResumeStatement, lineNum int) {
+	if s.Next {
+		// RESUME NEXT: load resumeNextAddr, BR
+		g.emit(encLdrUoff64(X9, X20, uint32(g.resumeNextAddr)))
+		g.emit(encBr(X9))
+	} else if s.Target > 0 {
+		// RESUME <line>: compile-time jump to specific line
+		if addr, ok := g.lineAddr[s.Target]; ok {
+			g.emit(encB(addr - g.pos()))
+		} else {
+			g.patches = append(g.patches, gotoPatch{g.pos(), s.Target, lineNum})
+			g.emit(0)
+		}
+	} else {
+		// RESUME (retry): load resumeAddr, BR
+		g.emit(encLdrUoff64(X9, X20, uint32(g.resumeAddr)))
+		g.emit(encBr(X9))
+	}
+}
 
-	// .check_digits: set X0 = (X3 == 0) ? 1 : 0
-	checkDigits := g.pos()
-	g.code[noBranch] = encCbz(1, X12, checkDigits-noBranch)
-	noErrorBranch := g.pos()
-	g.emit(0) // CBNZ X3, .success (at least one digit parsed)
-	g.emit(encMovz(1, X0, 1, 0)) // X0 = 1 (error: no digits)
-	successJump := g.pos()
-	g.emit(0) // B .ret
+// --- PRINT USING ---
 
-	// .success:
-	successAddr := g.pos()
-	g.code[noErrorBranch] = encCbnz(1, X3, successAddr-noErrorBranch)
-	g.emit(encMovz(1, X0, 0, 0)) // X0 = 0 (success)
+func (g *basicARM64Gen) compilePrintUsing(s *parser.PrintUsingStatement, lineNum int) {
+	// Evaluate format string → (X9, X10)
+	g.compileStringExpr(s.Format, lineNum)
+	// Save original format and current position to stack:
+	// [SP+0]  = fmt_ptr (original)
+	// [SP+8]  = fmt_len (original)
+	// [SP+16] = cur_ptr (advances through format)
+	// [SP+24] = cur_len (remaining format length)
+	g.emit(encSubImm(1, SP, SP, 32, 0))
+	g.emit(encStrUoff64(X9, SP, 0))   // original ptr
+	g.emit(encStrUoff64(X10, SP, 8))  // original len
+	g.emit(encStrUoff64(X9, SP, 16))  // current ptr
+	g.emit(encStrUoff64(X10, SP, 24)) // current len
 
-	// .ret:
-	g.code[successJump] = encB(g.pos() - successJump)
-	g.emit(encLdpPost64(X29, X30, SP, 16))
-	g.emit(encRet())
+	for _, item := range s.Items {
+		if isStringExpr(item) {
+			// String item: evaluate to (X9, X10), move to X11/X12, set X0=1
+			g.compileStringExpr(item, lineNum)
+			g.emit(encMovReg(1, X11, X9))  // X11 = string ptr
+			g.emit(encMovReg(1, X12, X10)) // X12 = string len
+			g.emit(encMovz(1, X0, 1, 0))  // X0 = 1 (string)
+		} else {
+			// Numeric item: evaluate to D0, set X0=0
+			g.compileExpr(item, lineNum)
+			g.emit(encMovz(1, X0, 0, 0)) // X0 = 0 (numeric)
+		}
+		// Load current format position from stack
+		g.emit(encLdrUoff64(X9, SP, 16))
+		g.emit(encLdrUoff64(X10, SP, 24))
+
+		// If format exhausted, wrap around to beginning
+		wrapBranch := g.pos()
+		g.emit(0) // CBNZ X10, .have_format
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encLdrUoff64(X10, SP, 8))
+		wrapAddr := g.pos()
+		g.code[wrapBranch] = encCbnz(1, X10, wrapAddr-wrapBranch)
+
+		// BL printusing
+		g.printusingCalls = append(g.printusingCalls, g.pos())
+		g.emit(0) // placeholder
+
+		// Save updated format position back
+		g.emit(encStrUoff64(X9, SP, 16))
+		g.emit(encStrUoff64(X10, SP, 24))
+	}
+
+	g.emit(encAddImm(1, SP, SP, 32, 0)) // pop format frame
+
+	if !s.TrailingSemicolon {
+		g.emitWriteString("\n")
+	}
 }
 
 // --- Mach-O output ---
@@ -1910,6 +2997,76 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL atof calls
 	for _, idx := range g.atofCalls {
 		g.code[idx] = encBl(g.atofAddr - idx)
+	}
+
+	// Patch BL pow calls
+	for _, idx := range g.powCalls {
+		g.code[idx] = encBl(g.powAddr - idx)
+	}
+
+	// Patch BL sin calls
+	for _, idx := range g.sinCalls {
+		g.code[idx] = encBl(g.sinAddr - idx)
+	}
+
+	// Patch BL cos calls
+	for _, idx := range g.cosCalls {
+		g.code[idx] = encBl(g.cosAddr - idx)
+	}
+
+	// Patch BL tan calls
+	for _, idx := range g.tanCalls {
+		g.code[idx] = encBl(g.tanAddr - idx)
+	}
+
+	// Patch BL atn calls
+	for _, idx := range g.atnCalls {
+		g.code[idx] = encBl(g.atnAddr - idx)
+	}
+
+	// Patch BL exp calls
+	for _, idx := range g.expCalls {
+		g.code[idx] = encBl(g.expAddr - idx)
+	}
+
+	// Patch BL log calls
+	for _, idx := range g.logCalls {
+		g.code[idx] = encBl(g.logAddr - idx)
+	}
+
+	// Patch BL rnd calls
+	for _, idx := range g.rndCalls {
+		g.code[idx] = encBl(g.rndAddr - idx)
+	}
+
+	// Patch BL instr calls
+	for _, idx := range g.instrCalls {
+		g.code[idx] = encBl(g.instrAddr - idx)
+	}
+
+	// Patch BL sprintnum calls
+	for _, idx := range g.sprintnumCalls {
+		g.code[idx] = encBl(g.sprintnumAddr - idx)
+	}
+
+	// Patch BL printusing calls
+	for _, idx := range g.printusingCalls {
+		g.code[idx] = encBl(g.printusingAddr - idx)
+	}
+
+	// Patch BL error_dispatch calls
+	for _, idx := range g.errorDispatchCalls {
+		g.code[idx] = encBl(g.errorDispatchAddr - idx)
+	}
+
+	// Patch BL readlineFile calls
+	for _, idx := range g.readlineFileCalls {
+		g.code[idx] = encBl(g.readlineFileAddr - idx)
+	}
+
+	// Patch BL printnumFile calls
+	for _, idx := range g.printnumFileCalls {
+		g.code[idx] = encBl(g.printnumFileAddr - idx)
 	}
 
 	// Build binary

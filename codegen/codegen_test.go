@@ -37,6 +37,7 @@ func runNative(t *testing.T, source string) string {
 	// run
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(binPath)
+	cmd.Dir = filepath.Dir(binPath) // set working dir to temp dir for file I/O tests
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -277,6 +278,78 @@ func TestEncoding_CmpReg(t *testing.T) {
 	}
 }
 
+func TestEncoding_FSQRT(t *testing.T) {
+	if got := encFsqrt(D0, D0); got != 0x1E61C000 {
+		t.Errorf("FSQRT D0, D0: got 0x%08X, want 0x1E61C000", got)
+	}
+}
+
+func TestEncoding_FRINTM(t *testing.T) {
+	if got := encFrintm(D0, D0); got != 0x1E654000 {
+		t.Errorf("FRINTM D0, D0: got 0x%08X, want 0x1E654000", got)
+	}
+}
+
+func TestEncoding_FABS(t *testing.T) {
+	if got := encFabs(D0, D0); got != 0x1E60C000 {
+		t.Errorf("FABS D0, D0: got 0x%08X, want 0x1E60C000", got)
+	}
+}
+
+func TestEncoding_EOR(t *testing.T) {
+	if got := encEor(1, X9, X9, X10); got != 0xCA0A0129 {
+		t.Errorf("EOR X9, X9, X10: got 0x%08X, want 0xCA0A0129", got)
+	}
+}
+
+func TestEncoding_OrrReg(t *testing.T) {
+	if got := encOrrReg(1, X9, X9, X10); got != 0xAA0A0129 {
+		t.Errorf("ORR X9, X9, X10: got 0x%08X, want 0xAA0A0129", got)
+	}
+}
+
+func TestEncoding_ORN(t *testing.T) {
+	if got := encOrn(1, X9, XZR, X9); got != 0xAA2903E9 {
+		t.Errorf("ORN X9, XZR, X9: got 0x%08X, want 0xAA2903E9", got)
+	}
+}
+
+func TestEncoding_TBNZ(t *testing.T) {
+	if got := encTbnz(X9, 63, 5); got != 0xB7F800A9 {
+		t.Errorf("TBNZ X9, #63, #5: got 0x%08X, want 0xB7F800A9", got)
+	}
+}
+
+func TestEncoding_SDIV(t *testing.T) {
+	if got := encSdiv(1, X9, X9, X10); got != 0x9ACA0D29 {
+		t.Errorf("SDIV X9, X9, X10: got 0x%08X, want 0x9ACA0D29", got)
+	}
+}
+
+func TestEncoding_MADD(t *testing.T) {
+	if got := encMadd(1, X9, X10, X11, X12); got != 0x9B0B3149 {
+		t.Errorf("MADD X9, X10, X11, X12: got 0x%08X, want 0x9B0B3149", got)
+	}
+}
+
+func TestEncoding_ANDReg(t *testing.T) {
+	if got := encAndReg(1, X9, X9, X10); got != 0x8A0A0129 {
+		t.Errorf("AND X9, X9, X10: got 0x%08X, want 0x8A0A0129", got)
+	}
+}
+
+func TestEncoding_LSL(t *testing.T) {
+	if got := encLsl(1, X9, X9, 13); got != 0xD373C929 {
+		t.Errorf("LSL X9, X9, #13: got 0x%08X, want 0xD373C929", got)
+	}
+}
+
+func TestEncoding_LSR(t *testing.T) {
+	if got := encLsr(1, X9, X9, 7); got != 0xD347FD29 {
+		t.Errorf("LSR X9, X9, #7: got 0x%08X, want 0xD347FD29", got)
+	}
+}
+
 // --- emitMovImm tests ---
 
 func TestEmitMovImm_Small(t *testing.T) {
@@ -398,6 +471,20 @@ func TestNative_Mod(t *testing.T) {
 	}
 }
 
+func TestNative_IntDivNegative(t *testing.T) {
+	got := runNative(t, "10 PRINT -7 \\ 2\n")
+	if got != "-3\n" {
+		t.Errorf("-7 \\ 2: got %q, want %q", got, "-3\n")
+	}
+}
+
+func TestNative_ModNegative(t *testing.T) {
+	got := runNative(t, "10 PRINT -7 MOD 3\n")
+	if got != "-1\n" {
+		t.Errorf("-7 MOD 3: got %q, want %q", got, "-1\n")
+	}
+}
+
 func TestNative_VariableArithmetic(t *testing.T) {
 	src := "10 LET X = 10\n20 LET Y = X + 5\n30 PRINT Y\n"
 	out := runNative(t, src)
@@ -481,6 +568,34 @@ func TestNative_AndOr(t *testing.T) {
 	out := runNative(t, src)
 	if out != "yes\nno\nyes\nno\n" {
 		t.Errorf("got %q, want %q", out, "yes\nno\nyes\nno\n")
+	}
+}
+
+func TestNative_XOR(t *testing.T) {
+	got := runNative(t, "10 PRINT -1 XOR -1\n")
+	if got != "0\n" {
+		t.Errorf("XOR: got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_XOR_Values(t *testing.T) {
+	got := runNative(t, "10 PRINT 5 XOR 3\n")
+	if got != "6\n" {
+		t.Errorf("5 XOR 3: got %q, want %q", got, "6\n")
+	}
+}
+
+func TestNative_EQV(t *testing.T) {
+	got := runNative(t, "10 PRINT 5 EQV 3\n")
+	if got != "-7\n" {
+		t.Errorf("5 EQV 3: got %q, want %q", got, "-7\n")
+	}
+}
+
+func TestNative_IMP(t *testing.T) {
+	got := runNative(t, "10 PRINT 5 IMP 3\n")
+	if got != "-5\n" {
+		t.Errorf("5 IMP 3: got %q, want %q", got, "-5\n")
 	}
 }
 
@@ -1053,6 +1168,127 @@ func TestNative_InputRedoAfterContinuation(t *testing.T) {
 	}
 }
 
+// --- Power operator ---
+
+func TestNative_Power_IntExp(t *testing.T) {
+	got := runNative(t, "10 PRINT 2^10\n")
+	if got != "1024\n" {
+		t.Errorf("2^10: got %q, want %q", got, "1024\n")
+	}
+}
+
+func TestNative_Power_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT 5^0\n")
+	if got != "1\n" {
+		t.Errorf("5^0: got %q, want %q", got, "1\n")
+	}
+}
+
+func TestNative_Power_One(t *testing.T) {
+	got := runNative(t, "10 PRINT 3^1\n")
+	if got != "3\n" {
+		t.Errorf("3^1: got %q, want %q", got, "3\n")
+	}
+}
+
+func TestNative_Power_NegBase(t *testing.T) {
+	got := runNative(t, "10 PRINT (-2)^3\n")
+	if got != "-8\n" {
+		t.Errorf("(-2)^3: got %q, want %q", got, "-8\n")
+	}
+}
+
+func TestNative_Power_NegExp(t *testing.T) {
+	got := runNative(t, "10 PRINT 2^(-1)\n20 IF 2^(-1) = 0.5 THEN PRINT \"ok\"\n")
+	if got != "0.5\nok\n" {
+		t.Errorf("2^(-1): got %q, want %q", got, "0.5\nok\n")
+	}
+}
+
+// --- Software math functions ---
+
+func TestNative_SIN_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT SIN(0)\n")
+	if got != "0\n" {
+		t.Errorf("SIN(0): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_COS_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT COS(0)\n")
+	if got != "1\n" {
+		t.Errorf("COS(0): got %q, want %q", got, "1\n")
+	}
+}
+
+func TestNative_TAN_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT TAN(0)\n")
+	if got != "0\n" {
+		t.Errorf("TAN(0): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_ATN_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT ATN(0)\n")
+	if got != "0\n" {
+		t.Errorf("ATN(0): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_EXP_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT EXP(0)\n")
+	if got != "1\n" {
+		t.Errorf("EXP(0): got %q, want %q", got, "1\n")
+	}
+}
+
+func TestNative_LOG_One(t *testing.T) {
+	got := runNative(t, "10 PRINT LOG(1)\n")
+	if got != "0\n" {
+		t.Errorf("LOG(1): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_SIN_PiOver2(t *testing.T) {
+	// SIN(pi/2) should be very close to 1. Use ATN(1)*2 for pi/2.
+	got := runNative(t, "10 X = ATN(1) * 2\n20 Y = SIN(X)\n30 IF Y > 0.9999 AND Y < 1.0001 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("SIN(pi/2): got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_EXP_One(t *testing.T) {
+	// EXP(1) ≈ 2.71828
+	got := runNative(t, "10 E = EXP(1)\n20 IF E > 2.718 AND E < 2.719 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("EXP(1): got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_LOG_E(t *testing.T) {
+	// LOG(EXP(1)) should be very close to 1
+	got := runNative(t, "10 X = LOG(EXP(1))\n20 IF X > 0.999 AND X < 1.001 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("LOG(EXP(1)): got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_COS_Pi(t *testing.T) {
+	// COS(pi) should be very close to -1. pi = ATN(1)*4
+	got := runNative(t, "10 P = ATN(1) * 4\n20 C = COS(P)\n30 IF C > -1.001 AND C < -0.999 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("COS(pi): got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_Power_Fractional(t *testing.T) {
+	// 4^0.5 = 2. This tests the ^ operator's non-integer path using EXP/LOG.
+	got := runNative(t, "10 PRINT 4^0.5\n")
+	if got != "2\n" {
+		t.Errorf("4^0.5: got %q, want %q", got, "2\n")
+	}
+}
+
 // --- addFloat64 dedup test ---
 
 func TestAddFloat64Dedup(t *testing.T) {
@@ -1122,6 +1358,57 @@ func TestIsStringExpr(t *testing.T) {
 	}
 }
 
+// --- Hardware math functions ---
+
+func TestNative_SQR(t *testing.T) {
+	got := runNative(t, "10 PRINT SQR(4)\n")
+	if got != "2\n" {
+		t.Errorf("SQR(4): got %q, want %q", got, "2\n")
+	}
+}
+
+func TestNative_INT(t *testing.T) {
+	got := runNative(t, "10 PRINT INT(3.7)\n")
+	if got != "3\n" {
+		t.Errorf("INT(3.7): got %q, want %q", got, "3\n")
+	}
+}
+
+func TestNative_INT_Negative(t *testing.T) {
+	got := runNative(t, "10 PRINT INT(-3.7)\n")
+	if got != "-4\n" {
+		t.Errorf("INT(-3.7): got %q, want %q", got, "-4\n")
+	}
+}
+
+func TestNative_ABS(t *testing.T) {
+	got := runNative(t, "10 PRINT ABS(-5)\n")
+	if got != "5\n" {
+		t.Errorf("ABS(-5): got %q, want %q", got, "5\n")
+	}
+}
+
+func TestNative_SGN_Positive(t *testing.T) {
+	got := runNative(t, "10 PRINT SGN(42)\n")
+	if got != "1\n" {
+		t.Errorf("SGN(42): got %q, want %q", got, "1\n")
+	}
+}
+
+func TestNative_SGN_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT SGN(0)\n")
+	if got != "0\n" {
+		t.Errorf("SGN(0): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_SGN_Negative(t *testing.T) {
+	got := runNative(t, "10 PRINT SGN(-3)\n")
+	if got != "-1\n" {
+		t.Errorf("SGN(-3): got %q, want %q", got, "-1\n")
+	}
+}
+
 // --- allocVar size tests ---
 
 func TestAllocVarSizes(t *testing.T) {
@@ -1139,6 +1426,363 @@ func TestAllocVarSizes(t *testing.T) {
 	g.allocVar("A$")
 	if g.nextVar != 24 {
 		t.Errorf("duplicate alloc should not advance, got nextVar=%d", g.nextVar)
+	}
+}
+
+// --- RND / RANDOMIZE ---
+
+func TestNative_RND_Deterministic(t *testing.T) {
+	src := "10 RANDOMIZE 42\n20 PRINT RND(1)\n30 PRINT RND(1)\n"
+	got1 := runNative(t, src)
+	got2 := runNative(t, src)
+	if got1 != got2 {
+		t.Errorf("RND not deterministic: run1=%q, run2=%q", got1, got2)
+	}
+}
+
+func TestNative_RND_Range(t *testing.T) {
+	got := runNative(t, "10 RANDOMIZE 1\n20 X = RND(1)\n30 IF X >= 0 AND X < 1 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("RND range: got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_RND_Zero_Repeats(t *testing.T) {
+	got := runNative(t, "10 RANDOMIZE 1\n20 X = RND(1)\n30 Y = RND(0)\n40 IF X = Y THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("RND(0) repeat: got %q, want %q", got, "ok\n")
+	}
+}
+
+// --- VAL ---
+
+func TestNative_VAL_Valid(t *testing.T) {
+	got := runNative(t, "10 PRINT VAL(\"42\")\n")
+	if got != "42\n" {
+		t.Errorf("VAL(42): got %q, want %q", got, "42\n")
+	}
+}
+
+func TestNative_VAL_Invalid(t *testing.T) {
+	got := runNative(t, "10 PRINT VAL(\"abc\")\n")
+	if got != "0\n" {
+		t.Errorf("VAL(abc): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_VAL_Float(t *testing.T) {
+	got := runNative(t, "10 PRINT VAL(\"3.14\")\n")
+	if got != "3.14\n" {
+		t.Errorf("VAL(3.14): got %q, want %q", got, "3.14\n")
+	}
+}
+
+// --- INSTR ---
+
+func TestNative_INSTR_Found(t *testing.T) {
+	got := runNative(t, "10 PRINT INSTR(\"HELLO WORLD\", \"WORLD\")\n")
+	if got != "7\n" {
+		t.Errorf("INSTR found: got %q, want %q", got, "7\n")
+	}
+}
+
+func TestNative_INSTR_NotFound(t *testing.T) {
+	got := runNative(t, "10 PRINT INSTR(\"HELLO\", \"XYZ\")\n")
+	if got != "0\n" {
+		t.Errorf("INSTR not found: got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_INSTR_WithStart(t *testing.T) {
+	got := runNative(t, "10 PRINT INSTR(2, \"ABCABC\", \"ABC\")\n")
+	if got != "4\n" {
+		t.Errorf("INSTR with start: got %q, want %q", got, "4\n")
+	}
+}
+
+// --- STR$ ---
+
+func TestNative_STR_Positive(t *testing.T) {
+	got := runNative(t, "10 PRINT STR$(42)\n")
+	if got != "42\n" {
+		t.Errorf("STR$(42): got %q, want %q", got, "42\n")
+	}
+}
+
+func TestNative_STR_Negative(t *testing.T) {
+	got := runNative(t, "10 PRINT STR$(-3.14)\n")
+	if got != "-3.14\n" {
+		t.Errorf("STR$(-3.14): got %q, want %q", got, "-3.14\n")
+	}
+}
+
+func TestNative_STR_Concat(t *testing.T) {
+	got := runNative(t, "10 A$ = \"Value:\" + STR$(100)\n20 PRINT A$\n")
+	if got != "Value:100\n" {
+		t.Errorf("STR$ concat: got %q, want %q", got, "Value:100\n")
+	}
+}
+
+// --- WHILE/WEND ---
+
+func TestNative_WhileWend(t *testing.T) {
+	src := "10 X = 1\n20 WHILE X <= 3\n30 PRINT X;\n40 X = X + 1\n50 WEND\n60 PRINT\n"
+	got := runNative(t, src)
+	// Each PRINT X; produces the number then stays on same line. PRINT adds newline.
+	// Exact output depends on printnum format — test with contains
+	if !strings.Contains(got, "1") || !strings.Contains(got, "3") {
+		t.Errorf("WHILE/WEND: got %q", got)
+	}
+}
+
+func TestNative_WhileWend_ZeroIterations(t *testing.T) {
+	src := "10 X = 10\n20 WHILE X < 5\n30 PRINT \"BAD\"\n40 X = X + 1\n50 WEND\n60 PRINT \"ok\"\n"
+	got := runNative(t, src)
+	if got != "ok\n" {
+		t.Errorf("WHILE zero iter: got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_WhileWend_Nested(t *testing.T) {
+	src := "10 I = 1\n20 WHILE I <= 2\n30 J = 1\n40 WHILE J <= 2\n50 PRINT I*10+J;\n60 J = J+1\n70 WEND\n80 I = I+1\n90 WEND\n100 PRINT\n"
+	got := runNative(t, src)
+	if !strings.Contains(got, "11") && !strings.Contains(got, "22") {
+		t.Errorf("nested WHILE: got %q", got)
+	}
+}
+
+// --- ON GOTO / ON GOSUB ---
+
+func TestNative_OnGoto(t *testing.T) {
+	src := "10 X = 2\n20 ON X GOTO 40, 50, 60\n30 PRINT \"fall\"\n35 GOTO 70\n40 PRINT \"one\"\n45 GOTO 70\n50 PRINT \"two\"\n55 GOTO 70\n60 PRINT \"three\"\n70 END\n"
+	got := runNative(t, src)
+	if got != "two\n" {
+		t.Errorf("ON GOTO: got %q, want %q", got, "two\n")
+	}
+}
+
+func TestNative_OnGoto_OutOfRange(t *testing.T) {
+	src := "10 X = 5\n20 ON X GOTO 40, 50\n30 PRINT \"fall\"\n35 GOTO 60\n40 PRINT \"one\"\n45 GOTO 60\n50 PRINT \"two\"\n60 END\n"
+	got := runNative(t, src)
+	if got != "fall\n" {
+		t.Errorf("ON GOTO out of range: got %q, want %q", got, "fall\n")
+	}
+}
+
+func TestNative_OnGosub(t *testing.T) {
+	src := "10 X = 1\n20 ON X GOSUB 50, 60\n30 PRINT \"back\"\n40 END\n50 PRINT \"sub1\"\n55 RETURN\n60 PRINT \"sub2\"\n65 RETURN\n"
+	got := runNative(t, src)
+	if got != "sub1\nback\n" {
+		t.Errorf("ON GOSUB: got %q, want %q", got, "sub1\nback\n")
+	}
+}
+
+// --- READ / DATA / RESTORE ---
+
+func TestNative_ReadData_Numeric(t *testing.T) {
+	src := "10 READ X, Y\n20 PRINT X; Y\n30 DATA 10, 20\n"
+	got := runNative(t, src)
+	if !strings.Contains(got, "10") && !strings.Contains(got, "20") {
+		t.Errorf("READ/DATA numeric: got %q", got)
+	}
+}
+
+func TestNative_ReadData_String(t *testing.T) {
+	src := "10 READ A$\n20 PRINT A$\n30 DATA \"hello\"\n"
+	got := runNative(t, src)
+	if got != "hello\n" {
+		t.Errorf("READ/DATA string: got %q, want %q", got, "hello\n")
+	}
+}
+
+func TestNative_ReadData_MultiLine(t *testing.T) {
+	src := "10 READ X\n20 READ Y\n30 PRINT X+Y\n40 DATA 3\n50 DATA 7\n"
+	got := runNative(t, src)
+	if got != "10\n" {
+		t.Errorf("READ multiline DATA: got %q, want %q", got, "10\n")
+	}
+}
+
+func TestNative_Restore(t *testing.T) {
+	src := "10 READ X\n20 RESTORE\n30 READ Y\n40 IF X = Y THEN PRINT \"ok\"\n50 DATA 42\n"
+	got := runNative(t, src)
+	if got != "ok\n" {
+		t.Errorf("RESTORE: got %q, want %q", got, "ok\n")
+	}
+}
+
+// --- DEF FN ---
+
+func TestNative_DefFn_Simple(t *testing.T) {
+	src := "10 DEF FNDOUBLE(X) = X * 2\n20 PRINT FNDOUBLE(5)\n"
+	got := runNative(t, src)
+	if got != "10\n" {
+		t.Errorf("DEF FN: got %q, want %q", got, "10\n")
+	}
+}
+
+func TestNative_DefFn_MultiParam(t *testing.T) {
+	src := "10 DEF FNADD(X, Y) = X + Y\n20 PRINT FNADD(3, 7)\n"
+	got := runNative(t, src)
+	if got != "10\n" {
+		t.Errorf("DEF FN multi: got %q, want %q", got, "10\n")
+	}
+}
+
+func TestNative_DefFn_Shadow(t *testing.T) {
+	src := "10 X = 100\n20 DEF FNF(X) = X + 1\n30 PRINT FNF(5)\n40 PRINT X\n"
+	got := runNative(t, src)
+	if got != "6\n100\n" {
+		t.Errorf("DEF FN shadow: got %q, want %q", got, "6\n100\n")
+	}
+}
+
+// --- PRINT USING ---
+
+func TestNative_PrintUsing_Numeric(t *testing.T) {
+	src := "10 PRINT USING \"###.##\"; 3.14\n"
+	got := runNative(t, src)
+	if !strings.Contains(got, "3.14") {
+		t.Errorf("PRINT USING numeric: got %q, should contain 3.14", got)
+	}
+}
+
+func TestNative_PrintUsing_String_Bang(t *testing.T) {
+	src := "10 PRINT USING \"!\"; \"Hello\"\n"
+	got := runNative(t, src)
+	if got != "H\n" {
+		t.Errorf("PRINT USING !: got %q, want %q", got, "H\n")
+	}
+}
+
+func TestNative_PrintUsing_String_Amp(t *testing.T) {
+	src := "10 PRINT USING \"&\"; \"Hello\"\n"
+	got := runNative(t, src)
+	if got != "Hello\n" {
+		t.Errorf("PRINT USING &: got %q, want %q", got, "Hello\n")
+	}
+}
+
+func TestNative_PrintUsing_Multi(t *testing.T) {
+	src := "10 PRINT USING \"##\"; 1, 2, 3\n"
+	got := runNative(t, src)
+	if !strings.Contains(got, "1") && !strings.Contains(got, "2") && !strings.Contains(got, "3") {
+		t.Errorf("PRINT USING multi: got %q", got)
+	}
+}
+
+func TestNative_DIM_1D(t *testing.T) {
+	src := "10 DIM A(5)\n20 A(3) = 42\n30 PRINT A(3)\n"
+	got := runNative(t, src)
+	if got != "42\n" {
+		t.Errorf("DIM 1D: got %q, want %q", got, "42\n")
+	}
+}
+
+func TestNative_DIM_2D(t *testing.T) {
+	src := "10 DIM M(2,3)\n20 M(1,2) = 99\n30 PRINT M(1,2)\n"
+	got := runNative(t, src)
+	if got != "99\n" {
+		t.Errorf("DIM 2D: got %q, want %q", got, "99\n")
+	}
+}
+
+func TestNative_DIM_String(t *testing.T) {
+	src := "10 DIM A$(3)\n20 A$(1) = \"hello\"\n30 PRINT A$(1)\n"
+	got := runNative(t, src)
+	if got != "hello\n" {
+		t.Errorf("DIM string: got %q, want %q", got, "hello\n")
+	}
+}
+
+func TestNative_DIM_ZeroInit(t *testing.T) {
+	src := "10 DIM A(5)\n20 PRINT A(3)\n"
+	got := runNative(t, src)
+	if got != "0\n" {
+		t.Errorf("DIM zero init: got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_DIM_Loop(t *testing.T) {
+	src := "10 DIM A(5)\n20 FOR I = 0 TO 5\n30 A(I) = I * I\n40 NEXT\n50 PRINT A(3)\n"
+	got := runNative(t, src)
+	if got != "9\n" {
+		t.Errorf("DIM loop: got %q, want %q", got, "9\n")
+	}
+}
+
+// --- Error handling tests ---
+
+func TestNative_OnErrorGoto(t *testing.T) {
+	src := "10 ON ERROR GOTO 50\n20 ERROR 11\n30 PRINT \"resumed\"\n40 END\n50 PRINT \"caught\"\n60 RESUME NEXT\n"
+	got := runNative(t, src)
+	if got != "caught\nresumed\n" {
+		t.Errorf("ON ERROR GOTO: got %q, want %q", got, "caught\nresumed\n")
+	}
+}
+
+func TestNative_ERR_ERL(t *testing.T) {
+	src := "10 ON ERROR GOTO 50\n20 ERROR 99\n30 END\n50 PRINT ERR; ERL\n60 RESUME NEXT\n"
+	got := runNative(t, src)
+	// ERR=99, ERL=20
+	if !strings.Contains(got, "99") || !strings.Contains(got, "20") {
+		t.Errorf("ERR/ERL: got %q, should contain 99 and 20", got)
+	}
+}
+
+func TestNative_OnErrorGoto_Disable(t *testing.T) {
+	src := "10 ON ERROR GOTO 50\n20 ON ERROR GOTO 0\n30 PRINT \"ok\"\n40 END\n50 PRINT \"handler\"\n"
+	got := runNative(t, src)
+	if got != "ok\n" {
+		t.Errorf("ON ERROR GOTO 0: got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_ResumeLineNum(t *testing.T) {
+	src := "10 ON ERROR GOTO 50\n20 ERROR 5\n30 PRINT \"line30\"\n40 END\n50 RESUME 30\n"
+	got := runNative(t, src)
+	if got != "line30\n" {
+		t.Errorf("RESUME line: got %q, want %q", got, "line30\n")
+	}
+}
+
+// --- File I/O tests ---
+
+func TestNative_FileIO_WriteRead(t *testing.T) {
+	src := "10 OPEN \"test.tmp\" FOR OUTPUT AS #1\n20 PRINT #1, \"hello\"\n30 CLOSE #1\n40 OPEN \"test.tmp\" FOR INPUT AS #1\n50 LINE INPUT #1, A$\n60 CLOSE #1\n70 PRINT A$\n"
+	got := runNative(t, src)
+	if got != "hello\n" {
+		t.Errorf("File I/O write/read: got %q, want %q", got, "hello\n")
+	}
+}
+
+func TestNative_EOF(t *testing.T) {
+	src := "10 OPEN \"eof.tmp\" FOR OUTPUT AS #1\n20 PRINT #1, \"line1\"\n30 CLOSE #1\n40 OPEN \"eof.tmp\" FOR INPUT AS #1\n50 LINE INPUT #1, A$\n60 IF EOF(1) THEN PRINT \"eof\"\n70 CLOSE #1\n"
+	got := runNative(t, src)
+	if got != "eof\n" {
+		t.Errorf("EOF: got %q, want %q", got, "eof\n")
+	}
+}
+
+// --- Integration test exercising multiple features together ---
+
+func TestNative_Integration(t *testing.T) {
+	src := `10 DIM A(10)
+20 FOR I = 1 TO 10
+30 A(I) = I * I
+40 NEXT
+50 DEF FNSUM(N) = N * (N + 1) * (2*N + 1) / 6
+60 S = 0
+70 I = 1
+80 WHILE I <= 10
+90 S = S + A(I)
+100 I = I + 1
+110 WEND
+120 IF S = FNSUM(10) THEN PRINT "match"
+`
+	got := runNative(t, src)
+	if got != "match\n" {
+		t.Errorf("integration: got %q, want %q", got, "match\n")
 	}
 }
 
