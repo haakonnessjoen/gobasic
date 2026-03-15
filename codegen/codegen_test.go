@@ -1670,3 +1670,43 @@ func TestNative_PrintUsing_Multi(t *testing.T) {
 	}
 }
 
+func TestNative_DIM_1D(t *testing.T) {
+	src := "10 DIM A(5)\n20 A(3) = 42\n30 PRINT A(3)\n"
+	got := runNative(t, src)
+	if got != "42\n" {
+		t.Errorf("DIM 1D: got %q, want %q", got, "42\n")
+	}
+}
+
+func TestNative_DIM_2D(t *testing.T) {
+	src := "10 DIM M(2,3)\n20 M(1,2) = 99\n30 PRINT M(1,2)\n"
+	got := runNative(t, src)
+	if got != "99\n" {
+		t.Errorf("DIM 2D: got %q, want %q", got, "99\n")
+	}
+}
+
+func TestNative_DIM_String(t *testing.T) {
+	src := "10 DIM A$(3)\n20 A$(1) = \"hello\"\n30 PRINT A$(1)\n"
+	got := runNative(t, src)
+	if got != "hello\n" {
+		t.Errorf("DIM string: got %q, want %q", got, "hello\n")
+	}
+}
+
+func TestNative_DIM_ZeroInit(t *testing.T) {
+	src := "10 DIM A(5)\n20 PRINT A(3)\n"
+	got := runNative(t, src)
+	if got != "0\n" {
+		t.Errorf("DIM zero init: got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_DIM_Loop(t *testing.T) {
+	src := "10 DIM A(5)\n20 FOR I = 0 TO 5\n30 A(I) = I * I\n40 NEXT\n50 PRINT A(3)\n"
+	got := runNative(t, src)
+	if got != "9\n" {
+		t.Errorf("DIM loop: got %q, want %q", got, "9\n")
+	}
+}
+

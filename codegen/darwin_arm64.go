@@ -25,6 +25,7 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 		forTemps: make(map[string][2]int),
 		heapSize: heapSize,
 		defFns:   make(map[string]defFnInfo),
+		arrays:   make(map[string]arrayInfo),
 	}
 
 	// First pass: collect string/float constants and variable names.
@@ -37,6 +38,16 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.emit(0) // [2] placeholder ADRP X20
 	g.emit(0) // [3] placeholder ADD  X20
 	g.emit(0) // [4] placeholder ADD  X21, X20, #nextVar (string alloc bump pointer)
+
+	// Emit default array initializations (undimensioned arrays get DIM(10) per dimension)
+	for _, name := range g.defaultArrayInits {
+		info := g.arrays[name]
+		dimSize := 11 // indices 0..10 = 11 elements (OPTION BASE 0)
+		if g.optionBase == 1 {
+			dimSize = 10 // indices 1..10 = 10 elements (OPTION BASE 1)
+		}
+		g.emitDefaultArrayInit(info, dimSize)
+	}
 
 	for _, line := range program.Lines {
 		g.lineAddr[line.Number] = g.pos()
@@ -129,6 +140,13 @@ type defFnInfo struct {
 	body   parser.Expression
 }
 
+type arrayInfo struct {
+	heapOffset int  // offset of descriptor start in heap
+	ndims      int  // number of dimensions
+	isString   bool
+	elemSize   int  // 8 for numeric, 16 for string
+}
+
 type basicARM64Gen struct {
 	code     []uint32
 	rodata   []byte
@@ -186,6 +204,13 @@ type basicARM64Gen struct {
 	// PRINT USING
 	printusingAddr  int
 	printusingCalls []int
+
+	// DIM arrays
+	arrays     map[string]arrayInfo
+	optionBase int // 0 or 1
+
+	// default array init code: emitted after prologue
+	defaultArrayInits []string // array names that need default DIM init
 }
 
 type forInfo struct {
@@ -469,11 +494,50 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 		for _, item := range s.Items {
 			g.collectFromExpr(item)
 		}
+	case *parser.DimStatement:
+		for _, arr := range s.Arrays {
+			ndims := len(arr.Dimensions)
+			isStr := isStringVar(arr.Name)
+			elemSz := 8
+			if isStr {
+				elemSz = 16
+			}
+			heapOff := g.nextVar
+			g.nextVar += 8 * (ndims + 1) // dim sizes + element base pointer
+			g.arrays[arr.Name] = arrayInfo{heapOffset: heapOff, ndims: ndims, isString: isStr, elemSize: elemSz}
+			for _, dim := range arr.Dimensions {
+				g.collectFromExpr(dim)
+			}
+		}
+	case *parser.ArrayAssignStatement:
+		g.ensureArray(s.Name, len(s.Indices))
+		for _, idx := range s.Indices {
+			g.collectFromExpr(idx)
+		}
+		g.collectFromExpr(s.Value)
+	case *parser.OptionBaseStatement:
+		g.optionBase = s.Base
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
 		}
 	}
+}
+
+// ensureArray registers a default array (indices 0..10) if not already known.
+func (g *basicARM64Gen) ensureArray(name string, ndims int) {
+	if _, ok := g.arrays[name]; ok {
+		return
+	}
+	isStr := isStringVar(name)
+	elemSz := 8
+	if isStr {
+		elemSz = 16
+	}
+	heapOff := g.nextVar
+	g.nextVar += 8 * (ndims + 1)
+	g.arrays[name] = arrayInfo{heapOffset: heapOff, ndims: ndims, isString: isStr, elemSize: elemSz}
+	g.defaultArrayInits = append(g.defaultArrayInits, name)
 }
 
 func (g *basicARM64Gen) collectFromExpr(expr parser.Expression) {
@@ -490,6 +554,12 @@ func (g *basicARM64Gen) collectFromExpr(expr parser.Expression) {
 	case *parser.UnaryExpression:
 		g.collectFromExpr(e.Operand)
 	case *parser.ArrayAccessExpression:
+		// If not a builtin or DEF FN, treat as array access
+		if !stringBuiltins[e.Name] && !numericBuiltins[e.Name] &&
+			!strings.HasPrefix(e.Name, "FN") &&
+			e.Name != "SPC" && e.Name != "TAB" {
+			g.ensureArray(e.Name, len(e.Indices))
+		}
 		for _, idx := range e.Indices {
 			g.collectFromExpr(idx)
 		}
@@ -572,6 +642,12 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		// no-op — DEF FN is recorded in pass 1
 	case *parser.PrintUsingStatement:
 		g.compilePrintUsing(s, lineNum)
+	case *parser.DimStatement:
+		g.compileDim(s, lineNum)
+	case *parser.ArrayAssignStatement:
+		g.compileArrayAssign(s, lineNum)
+	case *parser.OptionBaseStatement:
+		// no-op — processed in pass 1
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported statement type %T\n", lineNum, stmt)
 		os.Exit(1)
@@ -589,6 +665,215 @@ func (g *basicARM64Gen) compileLet(s *parser.LetStatement, lineNum int) {
 	} else {
 		g.compileExpr(s.Value, lineNum) // result in D0
 		g.emit(encStrFpUoff(D0, X20, uint32(off)))
+	}
+}
+
+// --- DIM ---
+
+// emitDefaultArrayInit emits code to initialize a default (undimensioned) array.
+// It stores a fixed dimension size and allocates element storage.
+func (g *basicARM64Gen) emitDefaultArrayInit(info arrayInfo, dimSize int) {
+	descOff := info.heapOffset
+
+	// Store dimension sizes (all same fixed value)
+	emitMovImm(&g.code, 1, X9, uint64(dimSize))
+	for i := 0; i < info.ndims; i++ {
+		g.emit(encStrUoff64(X9, X20, uint32(descOff+8*i)))
+	}
+
+	// Compute total elements: dimSize^ndims
+	totalElems := 1
+	for i := 0; i < info.ndims; i++ {
+		totalElems *= dimSize
+	}
+	totalBytes := totalElems * info.elemSize
+
+	// Heap check
+	emitMovImm(&g.code, 1, X9, uint64(totalBytes))
+	g.emitHeapCheck(X9)
+
+	// Store element base pointer = X21
+	g.emit(encStrUoff64(X21, X20, uint32(descOff+8*info.ndims)))
+
+	// Bump X21 by total bytes
+	emitMovImm(&g.code, 1, X9, uint64(totalBytes))
+	g.emit(encAddReg(1, X21, X21, X9))
+
+	// Zero-initialize: we rely on BSS being zero-initialized by the OS
+	// Actually, BSS is zero, but bump-allocated space might not be.
+	// For default arrays at startup, X21 points into BSS which IS zero.
+	// So no explicit zeroing needed for default arrays emitted at startup.
+}
+
+func (g *basicARM64Gen) compileDim(s *parser.DimStatement, lineNum int) {
+	for _, arr := range s.Arrays {
+		info := g.arrays[arr.Name]
+		descOff := info.heapOffset
+
+		// Evaluate each dimension and store in descriptor
+		for i, dimExpr := range arr.Dimensions {
+			g.compileExpr(dimExpr, lineNum) // -> D0
+			g.emit(encFcvtzs(X9, D0))
+			// dim_size = evaluated_value + 1 (DIM A(5) means indices 0..5 = 6 elements)
+			g.emit(encAddImm(1, X9, X9, 1, 0))
+			if g.optionBase == 1 {
+				// With BASE 1: DIM A(N) means indices 1..N = N elements, undo the +1
+				g.emit(encSubImm(1, X9, X9, 1, 0))
+			}
+			g.emit(encStrUoff64(X9, X20, uint32(descOff+8*i)))
+		}
+
+		// Compute total elements: product of all dimension sizes
+		g.emit(encLdrUoff64(X9, X20, uint32(descOff))) // X9 = dim1_size
+		for i := 1; i < info.ndims; i++ {
+			g.emit(encLdrUoff64(X10, X20, uint32(descOff+8*i)))
+			// MUL via MADD: X9 = X9 * X10 + XZR
+			g.emit(encMadd(1, X9, X9, X10, XZR))
+		}
+
+		// Total bytes = total_elements * elem_size
+		if info.elemSize == 16 {
+			g.emit(encLsl(1, X9, X9, 4)) // * 16
+		} else {
+			g.emit(encLsl(1, X9, X9, 3)) // * 8
+		}
+
+		// Heap check
+		g.emitHeapCheck(X9)
+
+		// Store element base pointer = X21
+		g.emit(encStrUoff64(X21, X20, uint32(descOff+8*info.ndims)))
+
+		// Save total bytes to stack so we can use it for zeroing
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrUoff64(X9, SP, 0))
+
+		// Bump X21 by total bytes
+		g.emit(encAddReg(1, X21, X21, X9))
+
+		// Zero-initialize: store 0 for all bytes
+		// Use X10 as counter, X11 as base
+		g.emit(encLdrUoff64(X11, X20, uint32(descOff+8*info.ndims))) // element base
+		g.emit(encLdrUoff64(X9, SP, 0))                              // restore total bytes
+		g.emit(encAddImm(1, SP, SP, 16, 0))                          // pop stack
+		g.emit(encMovz(1, X10, 0, 0))                                // counter = 0
+		zeroLoop := g.pos()
+		g.emit(encCmpReg(1, X10, X9))
+		zeroDone := g.pos()
+		g.emit(0) // B.GE done placeholder
+		g.emit(encStrbReg(XZR, X11, X10))
+		g.emit(encAddImm(1, X10, X10, 1, 0))
+		g.emit(encB(zeroLoop - g.pos()))
+		g.code[zeroDone] = encBcond(COND_GE, g.pos()-zeroDone)
+	}
+}
+
+// --- Array Access ---
+
+// compileArrayElementAddr computes the address of an array element into X11.
+// Uses Horner's method for multi-dimensional indexing.
+// Clobbers: X9, X10, X11, D0, and uses stack for saves.
+func (g *basicARM64Gen) compileArrayElementAddr(name string, indices []parser.Expression, info arrayInfo, lineNum int) {
+	descOff := info.heapOffset
+
+	// Evaluate first index
+	g.compileExpr(indices[0], lineNum)
+	g.emit(encFcvtzs(X9, D0)) // X9 = index[0]
+	if g.optionBase == 1 {
+		g.emit(encSubImm(1, X9, X9, 1, 0)) // adjust for base 1
+	}
+
+	// Horner's method for remaining dimensions
+	for i := 1; i < info.ndims; i++ {
+		// Save current accumulated offset to stack
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrUoff64(X9, SP, 0))
+
+		// Evaluate next index
+		g.compileExpr(indices[i], lineNum)
+		g.emit(encFcvtzs(X10, D0)) // X10 = index[i]
+		if g.optionBase == 1 {
+			g.emit(encSubImm(1, X10, X10, 1, 0))
+		}
+
+		// Restore accumulated offset
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+
+		// X9 = X9 * dim_size[i] + X10
+		g.emit(encLdrUoff64(X11, X20, uint32(descOff+8*i))) // dim_size[i]
+		g.emit(encMadd(1, X9, X9, X11, X10))                // X9 = X9*X11 + X10
+	}
+
+	// X9 = linear index. Multiply by element size.
+	if info.elemSize == 16 {
+		g.emit(encLsl(1, X9, X9, 4))
+	} else {
+		g.emit(encLsl(1, X9, X9, 3))
+	}
+
+	// Load element base pointer
+	g.emit(encLdrUoff64(X11, X20, uint32(descOff+8*info.ndims)))
+
+	// X11 = element address
+	g.emit(encAddReg(1, X11, X11, X9))
+}
+
+// compileArrayAccess loads a numeric array element into D0.
+func (g *basicARM64Gen) compileArrayAccess(e *parser.ArrayAccessExpression, info arrayInfo, lineNum int) {
+	g.compileArrayElementAddr(e.Name, e.Indices, info, lineNum)
+	// Load value from [X11]
+	g.emit(encLdrFpUoff(D0, X11, 0))
+}
+
+// compileArrayAccessString loads a string array element into X9=ptr, X10=len.
+func (g *basicARM64Gen) compileArrayAccessString(e *parser.ArrayAccessExpression, info arrayInfo, lineNum int) {
+	g.compileArrayElementAddr(e.Name, e.Indices, info, lineNum)
+	// Load ptr/len from [X11]
+	g.emit(encLdrUoff64(X9, X11, 0))  // ptr
+	g.emit(encLdrUoff64(X10, X11, 8)) // len
+}
+
+// --- Array Assignment ---
+
+func (g *basicARM64Gen) compileArrayAssign(s *parser.ArrayAssignStatement, lineNum int) {
+	info, ok := g.arrays[s.Name]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "codegen: line %d: unknown array %s\n", lineNum, s.Name)
+		os.Exit(1)
+	}
+
+	if info.isString {
+		// For string arrays: evaluate value first, save to stack, compute address, store
+		g.compileStringExpr(s.Value, lineNum) // X9=ptr, X10=len
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrUoff64(X9, SP, 0))
+		g.emit(encStrUoff64(X10, SP, 8))
+
+		g.compileArrayElementAddr(s.Name, s.Indices, info, lineNum)
+
+		// Pop string value
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encLdrUoff64(X10, SP, 8))
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+
+		// Store to element
+		g.emit(encStrUoff64(X9, X11, 0))
+		g.emit(encStrUoff64(X10, X11, 8))
+	} else {
+		// For numeric arrays: evaluate value first, save to stack, compute address, store
+		g.compileExpr(s.Value, lineNum) // D0
+		g.emit(encSubImm(1, SP, SP, 16, 0))
+		g.emit(encStrFpUoff(D0, SP, 0))
+
+		g.compileArrayElementAddr(s.Name, s.Indices, info, lineNum)
+
+		// Pop value
+		g.emit(encLdrFpUoff(D0, SP, 0))
+		g.emit(encAddImm(1, SP, SP, 16, 0))
+
+		// Store to element
+		g.emit(encStrFpUoff(D0, X11, 0))
 	}
 }
 
@@ -993,7 +1278,11 @@ func (g *basicARM64Gen) compileExpr(expr parser.Expression, lineNum int) {
 		g.compileBinaryExpr(e, lineNum)
 
 	case *parser.ArrayAccessExpression:
-		g.compileBuiltinNumeric(e, lineNum)
+		if info, ok := g.arrays[e.Name]; ok {
+			g.compileArrayAccess(e, info, lineNum)
+		} else {
+			g.compileBuiltinNumeric(e, lineNum)
+		}
 
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported expression type %T\n", lineNum, expr)
@@ -1198,7 +1487,11 @@ func (g *basicARM64Gen) compileStringExpr(expr parser.Expression, lineNum int) {
 		}
 
 	case *parser.ArrayAccessExpression:
-		g.compileBuiltinString(e, lineNum)
+		if info, ok := g.arrays[e.Name]; ok {
+			g.compileArrayAccessString(e, info, lineNum)
+		} else {
+			g.compileBuiltinString(e, lineNum)
+		}
 
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported string expression type %T\n", lineNum, expr)
