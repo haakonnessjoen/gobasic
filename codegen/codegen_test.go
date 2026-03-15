@@ -1453,3 +1453,26 @@ func TestNative_RND_Zero_Repeats(t *testing.T) {
 	}
 }
 
+// --- VAL ---
+
+func TestNative_VAL_Valid(t *testing.T) {
+	got := runNative(t, "10 PRINT VAL(\"42\")\n")
+	if got != "42\n" {
+		t.Errorf("VAL(42): got %q, want %q", got, "42\n")
+	}
+}
+
+func TestNative_VAL_Invalid(t *testing.T) {
+	got := runNative(t, "10 PRINT VAL(\"abc\")\n")
+	if got != "0\n" {
+		t.Errorf("VAL(abc): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_VAL_Float(t *testing.T) {
+	got := runNative(t, "10 PRINT VAL(\"3.14\")\n")
+	if got != "3.14\n" {
+		t.Errorf("VAL(3.14): got %q, want %q", got, "3.14\n")
+	}
+}
+

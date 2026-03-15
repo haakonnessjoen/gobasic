@@ -1470,9 +1470,18 @@ func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, l
 		g.emit(encLdrb(X11, X9, 0))
 		g.emit(encScvtf(D0, X11))
 	case "VAL":
-		// VAL requires runtime number parsing — not yet implemented
-		fmt.Fprintf(os.Stderr, "codegen: line %d: VAL not yet supported in codegen\n", lineNum)
-		os.Exit(1)
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: VAL requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileStringExpr(e.Indices[0], lineNum) // X9=ptr, X10=len
+		g.atofCalls = append(g.atofCalls, g.pos())
+		g.emit(0) // BL atof → D0, X0=error flag
+		// On error, return 0
+		noErr := g.pos()
+		g.emit(0) // CBZ X0, .ok
+		g.emit(encFmovFromGen(D0, XZR)) // D0 = 0.0
+		g.code[noErr] = encCbz(1, X0, g.pos()-noErr)
 	case "INSTR":
 		// INSTR requires runtime string search — not yet implemented
 		fmt.Fprintf(os.Stderr, "codegen: line %d: INSTR not yet supported in codegen\n", lineNum)
