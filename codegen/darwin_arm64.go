@@ -400,6 +400,7 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.addString("?Redo from start\n")
 	g.addString("?? ")
 	g.addString("?Unhandled error\n")
+	g.addString("\033[2J\033[H")
 	// Allocate heap space for string GC mark
 	g.strMark = g.nextVar
 	g.nextVar += 8
@@ -723,6 +724,8 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.emit(encSvc(0x80))
 	case *parser.RemStatement:
 		// no-op
+	case *parser.ClsStatement:
+		g.emitWriteString("\033[2J\033[H")
 	case *parser.StopStatement:
 		g.emit(encMovz(0, X0, 0, 0))
 		g.emit(encMovz(0, X16, 1, 0))
