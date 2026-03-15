@@ -24,6 +24,7 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 		vars:     make(map[string]int),
 		forTemps: make(map[string][2]int),
 		heapSize: heapSize,
+		defFns:   make(map[string]defFnInfo),
 	}
 
 	// First pass: collect string/float constants and variable names.
@@ -114,6 +115,18 @@ type stringRef struct {
 	length int
 }
 
+type dataEntry struct {
+	isString bool
+	strRef   stringRef // for strings
+	numOff   int       // for numbers: rodata offset
+	lineNum  int       // source line
+}
+
+type defFnInfo struct {
+	params []string
+	body   parser.Expression
+}
+
 type basicARM64Gen struct {
 	code     []uint32
 	rodata   []byte
@@ -159,6 +172,18 @@ type basicARM64Gen struct {
 	forStack   []forInfo          // active FOR loops awaiting NEXT
 	forTemps   map[string][2]int  // variable name → [endOff, stepOff] in heap
 	whileStack []whileInfo        // active WHILE loops awaiting WEND
+
+	// READ/DATA/RESTORE
+	dataValues   []dataEntry // collected DATA values
+	dataTableOff int         // rodata offset of data table
+	dataPtr      int         // heap offset for READ index (8 bytes)
+
+	// DEF FN
+	defFns map[string]defFnInfo
+
+	// PRINT USING
+	printusingAddr  int
+	printusingCalls []int
 }
 
 type forInfo struct {
@@ -285,8 +310,81 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.nextVar += 8
 	g.rndLastVal = g.nextVar
 	g.nextVar += 8
+	// Allocate heap space for DATA read pointer
+	g.dataPtr = g.nextVar
+	g.nextVar += 8
+
 	for _, line := range program.Lines {
 		g.collectFromStatement(line.Statement)
+	}
+
+	// Pass 1b: collect DATA values from all lines (DATA can appear anywhere)
+	for _, line := range program.Lines {
+		g.collectDataFromStatement(line.Statement, line.Number)
+	}
+
+	// Build DATA table in rodata: 16 bytes per entry
+	// Byte 0-7: type tag (0=number as float64 bits, 1=string as float64 bits)
+	// Byte 8-15: payload (float64 bits for numbers, packed offset<<32|length for strings)
+	if len(g.dataValues) > 0 {
+		// Align to 8 bytes
+		for len(g.rodata)%8 != 0 {
+			g.rodata = append(g.rodata, 0)
+		}
+		g.dataTableOff = len(g.rodata)
+		for _, entry := range g.dataValues {
+			var tag uint64
+			var payload uint64
+			if entry.isString {
+				tag = 1
+				payload = uint64(entry.strRef.offset)<<32 | uint64(entry.strRef.length)
+			} else {
+				tag = 0
+				// Load the float64 bits from rodata at entry.numOff
+				if entry.numOff+8 <= len(g.rodata) {
+					payload = uint64(g.rodata[entry.numOff]) |
+						uint64(g.rodata[entry.numOff+1])<<8 |
+						uint64(g.rodata[entry.numOff+2])<<16 |
+						uint64(g.rodata[entry.numOff+3])<<24 |
+						uint64(g.rodata[entry.numOff+4])<<32 |
+						uint64(g.rodata[entry.numOff+5])<<40 |
+						uint64(g.rodata[entry.numOff+6])<<48 |
+						uint64(g.rodata[entry.numOff+7])<<56
+				}
+			}
+			// Write tag (8 bytes LE)
+			for i := 0; i < 8; i++ {
+				g.rodata = append(g.rodata, byte(tag>>(i*8)))
+			}
+			// Write payload (8 bytes LE)
+			for i := 0; i < 8; i++ {
+				g.rodata = append(g.rodata, byte(payload>>(i*8)))
+			}
+		}
+	}
+}
+
+// collectDataFromStatement walks a statement tree and collects DATA values.
+func (g *basicARM64Gen) collectDataFromStatement(stmt parser.Statement, lineNum int) {
+	switch s := stmt.(type) {
+	case *parser.DataStatement:
+		for _, val := range s.Values {
+			switch v := val.(type) {
+			case *parser.StringLiteral:
+				ref := g.addString(v.Value)
+				g.dataValues = append(g.dataValues, dataEntry{isString: true, strRef: ref, lineNum: lineNum})
+			case *parser.NumberLiteral:
+				off := g.addFloat64(v.Value)
+				g.dataValues = append(g.dataValues, dataEntry{isString: false, numOff: off, lineNum: lineNum})
+			default:
+				fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported DATA value type %T\n", lineNum, val)
+				os.Exit(1)
+			}
+		}
+	case *parser.CompoundStatement:
+		for _, sub := range s.Statements {
+			g.collectDataFromStatement(sub, lineNum)
+		}
 	}
 }
 
@@ -347,6 +445,28 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 		g.collectFromExpr(s.Expr)
 	case *parser.OnGosubStatement:
 		g.collectFromExpr(s.Expr)
+	case *parser.ReadStatement:
+		for _, target := range s.Targets {
+			g.allocVar(target.Name)
+			for _, idx := range target.Indices {
+				g.collectFromExpr(idx)
+			}
+		}
+	case *parser.DataStatement:
+		// DATA values are collected separately in collectDataFromStatement
+	case *parser.RestoreStatement:
+		// nothing to collect
+	case *parser.DefFnStatement:
+		g.defFns[s.Name] = defFnInfo{params: s.Params, body: s.Body}
+		for _, param := range s.Params {
+			g.allocVar(param)
+		}
+		g.collectFromExpr(s.Body)
+	case *parser.PrintUsingStatement:
+		g.collectFromExpr(s.Format)
+		for _, item := range s.Items {
+			g.collectFromExpr(item)
+		}
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
@@ -440,6 +560,16 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.compileOnGoto(s, lineNum)
 	case *parser.OnGosubStatement:
 		g.compileOnGosub(s, lineNum)
+	case *parser.DataStatement:
+		// no-op — DATA is collected in pass 1
+	case *parser.ReadStatement:
+		g.compileRead(s, lineNum)
+	case *parser.RestoreStatement:
+		g.compileRestore(s, lineNum)
+	case *parser.DefFnStatement:
+		// no-op — DEF FN is recorded in pass 1
+	case *parser.PrintUsingStatement:
+		g.compilePrintUsing(s, lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported statement type %T\n", lineNum, stmt)
 		os.Exit(1)
@@ -722,6 +852,96 @@ func (g *basicARM64Gen) compileOnGosub(s *parser.OnGosubStatement, lineNum int) 
 	returnPoint := g.pos()
 	adrByteOff := (returnPoint - adrIdx) * 4
 	g.code[adrIdx] = encAdr(X0, adrByteOff)
+}
+
+// --- READ / RESTORE ---
+
+func (g *basicARM64Gen) compileRead(s *parser.ReadStatement, lineNum int) {
+	// Pre-add error strings
+	g.addString("?Out of DATA")
+	g.addString(" in ")
+	g.addString("\r\n")
+
+	for _, target := range s.Targets {
+		// Load current data pointer index from heap
+		g.emit(encLdrUoff64(X9, X20, uint32(g.dataPtr))) // X9 = current index
+
+		// Bounds check: if index >= len(dataValues), error
+		dataCount := len(g.dataValues)
+		emitMovImm(&g.code, 1, X10, uint64(dataCount))
+		g.emit(encCmpReg(1, X9, X10))
+		errorBranch := g.pos()
+		g.emit(0) // B.GE .error
+
+		// Compute rodata address: table_base + index * 16
+		g.emit(encLsl(1, X11, X9, 4)) // X11 = index * 16
+		if g.dataTableOff <= 0xFFF {
+			g.emit(encAddImm(1, X12, X19, uint32(g.dataTableOff), 0)) // X12 = table base
+		} else {
+			emitMovImm(&g.code, 1, X12, uint64(g.dataTableOff))
+			g.emit(encAddReg(1, X12, X19, X12))
+		}
+		g.emit(encAddReg(1, X12, X12, X11)) // X12 = entry address
+
+		// Load type tag and payload
+		g.emit(encLdrUoff64(X13, X12, 0)) // X13 = type tag (0=num, 1=str)
+		g.emit(encLdrUoff64(X14, X12, 8)) // X14 = payload
+
+		off := g.vars[target.Name]
+		if isStringVar(target.Name) {
+			// String variable: unpack offset (upper 32) and length (lower 32) from payload
+			g.emit(encLsr(1, X11, X14, 32))                          // X11 = rodata offset
+			g.emit(encMovz(0, X15, 0xFFFF, 0))                       // mask lower 32 bits
+			g.emit(encMovk(0, X15, 0xFFFF, 1))                       // X15 = 0xFFFFFFFF
+			g.emit(encAndReg(1, X10, X14, X15))                      // X10 = length
+			g.emit(encAddReg(1, X9, X19, X11))                       // X9 = ptr (rodata base + offset)
+			g.emit(encStrUoff64(X9, X20, uint32(off)))               // store ptr
+			g.emit(encStrUoff64(X10, X20, uint32(off+8)))            // store len
+		} else {
+			// Numeric variable: payload is float64 bits, reinterpret
+			g.emit(encFmovFromGen(D0, X14)) // D0 = value
+			g.emit(encStrFpUoff(D0, X20, uint32(off)))
+		}
+
+		// Increment data pointer and store back
+		g.emit(encLdrUoff64(X9, X20, uint32(g.dataPtr)))
+		g.emit(encAddImm(1, X9, X9, 1, 0))
+		g.emit(encStrUoff64(X9, X20, uint32(g.dataPtr)))
+
+		// Skip past error handler
+		skipBranch := g.pos()
+		g.emit(0) // B .skip
+
+		// .error: print "?Out of DATA in <linenum>" and exit
+		errorAddr := g.pos()
+		g.code[errorBranch] = encBcond(COND_GE, errorAddr-errorBranch)
+		g.emitWriteStringToFd(2, "?Out of DATA")
+		g.emit(encMovz(0, X0, 1, 0))  // exit code 1
+		g.emit(encMovz(0, X16, 1, 0)) // exit syscall
+		g.emit(encSvc(0x80))
+
+		// .skip:
+		g.code[skipBranch] = encB(g.pos() - skipBranch)
+	}
+}
+
+func (g *basicARM64Gen) compileRestore(s *parser.RestoreStatement, lineNum int) {
+	if s.Target == 0 {
+		// RESTORE with no argument: reset to beginning
+		g.emit(encMovz(1, X9, 0, 0))
+		g.emit(encStrUoff64(X9, X20, uint32(g.dataPtr)))
+	} else {
+		// RESTORE with line number: reset to the first DATA item on or after that line
+		idx := 0
+		for i, entry := range g.dataValues {
+			if entry.lineNum >= s.Target {
+				idx = i
+				break
+			}
+		}
+		emitMovImm(&g.code, 1, X9, uint64(idx))
+		g.emit(encStrUoff64(X9, X20, uint32(g.dataPtr)))
+	}
 }
 
 // --- Expression compilation ---
@@ -1746,6 +1966,14 @@ func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, l
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported numeric function %s\n", lineNum, e.Name)
 		os.Exit(1)
 	}
+}
+
+// --- PRINT USING (stub, implemented later) ---
+
+func (g *basicARM64Gen) compilePrintUsing(s *parser.PrintUsingStatement, lineNum int) {
+	// Stub — will be implemented in Task 16
+	fmt.Fprintf(os.Stderr, "codegen: line %d: PRINT USING not yet implemented\n", lineNum)
+	os.Exit(1)
 }
 
 // --- Mach-O output ---

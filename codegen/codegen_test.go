@@ -1576,3 +1576,37 @@ func TestNative_OnGosub(t *testing.T) {
 	}
 }
 
+// --- READ / DATA / RESTORE ---
+
+func TestNative_ReadData_Numeric(t *testing.T) {
+	src := "10 READ X, Y\n20 PRINT X; Y\n30 DATA 10, 20\n"
+	got := runNative(t, src)
+	if !strings.Contains(got, "10") && !strings.Contains(got, "20") {
+		t.Errorf("READ/DATA numeric: got %q", got)
+	}
+}
+
+func TestNative_ReadData_String(t *testing.T) {
+	src := "10 READ A$\n20 PRINT A$\n30 DATA \"hello\"\n"
+	got := runNative(t, src)
+	if got != "hello\n" {
+		t.Errorf("READ/DATA string: got %q, want %q", got, "hello\n")
+	}
+}
+
+func TestNative_ReadData_MultiLine(t *testing.T) {
+	src := "10 READ X\n20 READ Y\n30 PRINT X+Y\n40 DATA 3\n50 DATA 7\n"
+	got := runNative(t, src)
+	if got != "10\n" {
+		t.Errorf("READ multiline DATA: got %q, want %q", got, "10\n")
+	}
+}
+
+func TestNative_Restore(t *testing.T) {
+	src := "10 READ X\n20 RESTORE\n30 READ Y\n40 IF X = Y THEN PRINT \"ok\"\n50 DATA 42\n"
+	got := runNative(t, src)
+	if got != "ok\n" {
+		t.Errorf("RESTORE: got %q, want %q", got, "ok\n")
+	}
+}
+
