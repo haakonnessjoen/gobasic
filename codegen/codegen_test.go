@@ -1522,3 +1522,31 @@ func TestNative_STR_Concat(t *testing.T) {
 	}
 }
 
+// --- WHILE/WEND ---
+
+func TestNative_WhileWend(t *testing.T) {
+	src := "10 X = 1\n20 WHILE X <= 3\n30 PRINT X;\n40 X = X + 1\n50 WEND\n60 PRINT\n"
+	got := runNative(t, src)
+	// Each PRINT X; produces the number then stays on same line. PRINT adds newline.
+	// Exact output depends on printnum format — test with contains
+	if !strings.Contains(got, "1") || !strings.Contains(got, "3") {
+		t.Errorf("WHILE/WEND: got %q", got)
+	}
+}
+
+func TestNative_WhileWend_ZeroIterations(t *testing.T) {
+	src := "10 X = 10\n20 WHILE X < 5\n30 PRINT \"BAD\"\n40 X = X + 1\n50 WEND\n60 PRINT \"ok\"\n"
+	got := runNative(t, src)
+	if got != "ok\n" {
+		t.Errorf("WHILE zero iter: got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_WhileWend_Nested(t *testing.T) {
+	src := "10 I = 1\n20 WHILE I <= 2\n30 J = 1\n40 WHILE J <= 2\n50 PRINT I*10+J;\n60 J = J+1\n70 WEND\n80 I = I+1\n90 WEND\n100 PRINT\n"
+	got := runNative(t, src)
+	if !strings.Contains(got, "11") && !strings.Contains(got, "22") {
+		t.Errorf("nested WHILE: got %q", got)
+	}
+}
+

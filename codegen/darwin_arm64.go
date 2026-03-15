@@ -156,8 +156,9 @@ type basicARM64Gen struct {
 	sprintnumAddr   int   // instruction index of sprintnum subroutine
 	sprintnumCalls  []int
 
-	forStack []forInfo          // active FOR loops awaiting NEXT
-	forTemps map[string][2]int  // variable name → [endOff, stepOff] in heap
+	forStack   []forInfo          // active FOR loops awaiting NEXT
+	forTemps   map[string][2]int  // variable name → [endOff, stepOff] in heap
+	whileStack []whileInfo        // active WHILE loops awaiting WEND
 }
 
 type forInfo struct {
@@ -167,6 +168,11 @@ type forInfo struct {
 	stepOff   int // heap offset of step value
 	checkAddr int // instruction index of loop condition check
 	exitPatch int // instruction index of B.GT exit placeholder
+}
+
+type whileInfo struct {
+	checkAddr int // instruction index of WHILE condition check
+	exitPatch int // instruction index of B.EQ exit placeholder
 }
 
 func (g *basicARM64Gen) emit(instr uint32) {
@@ -333,6 +339,14 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 		if s.Seed != nil {
 			g.collectFromExpr(s.Seed)
 		}
+	case *parser.WhileStatement:
+		g.collectFromExpr(s.Condition)
+	case *parser.WendStatement:
+		// nothing to collect
+	case *parser.OnGotoStatement:
+		g.collectFromExpr(s.Expr)
+	case *parser.OnGosubStatement:
+		g.collectFromExpr(s.Expr)
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
@@ -406,6 +420,26 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 			emitMovImm(&g.code, 1, X9, 4357) // default seed
 		}
 		g.emit(encStrUoff64(X9, X20, uint32(g.rndState)))
+	case *parser.WhileStatement:
+		checkAddr := g.pos()
+		g.compileExpr(s.Condition, lineNum)
+		g.emit(encFcmpZero(D0))
+		exitPatch := g.pos()
+		g.emit(0) // B.EQ placeholder — exit loop when condition is false (zero)
+		g.whileStack = append(g.whileStack, whileInfo{checkAddr, exitPatch})
+	case *parser.WendStatement:
+		if len(g.whileStack) == 0 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: WEND without WHILE\n", lineNum)
+			os.Exit(1)
+		}
+		info := g.whileStack[len(g.whileStack)-1]
+		g.whileStack = g.whileStack[:len(g.whileStack)-1]
+		g.emit(encB(info.checkAddr - g.pos()))
+		g.code[info.exitPatch] = encBcond(COND_EQ, g.pos()-info.exitPatch)
+	case *parser.OnGotoStatement:
+		g.compileOnGoto(s, lineNum)
+	case *parser.OnGosubStatement:
+		g.compileOnGosub(s, lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported statement type %T\n", lineNum, stmt)
 		os.Exit(1)
@@ -618,6 +652,74 @@ func (g *basicARM64Gen) compileReturn(lineNum int) {
 	g.emit(encLdrUoff64(X0, SP, 0))      // pop return address
 	g.emit(encAddImm(1, SP, SP, 16, 0))  // restore stack
 	g.emit(encBr(X0))                      // branch to return address
+}
+
+// --- ON GOTO ---
+
+func (g *basicARM64Gen) compileOnGoto(s *parser.OnGotoStatement, lineNum int) {
+	g.compileExpr(s.Expr, lineNum)
+	g.emit(encFcvtzs(X9, D0))
+	// Save X9 to stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+
+	for i, target := range s.Targets {
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encCmpImm(1, X9, uint32(i+1)))
+		skipIdx := g.pos()
+		g.emit(0) // B.NE .skip
+		// Unconditional B to target line
+		if addr, ok := g.lineAddr[target]; ok {
+			g.emit(encB(addr - g.pos()))
+		} else {
+			g.patches = append(g.patches, gotoPatch{g.pos(), target, lineNum})
+			g.emit(0)
+		}
+		g.code[skipIdx] = encBcond(COND_NE, g.pos()-skipIdx)
+	}
+	// Pop stack (fall-through — index out of range)
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+}
+
+// --- ON GOSUB ---
+
+func (g *basicARM64Gen) compileOnGosub(s *parser.OnGosubStatement, lineNum int) {
+	g.compileExpr(s.Expr, lineNum)
+	g.emit(encFcvtzs(X9, D0))
+
+	// Push GOSUB return frame
+	adrIdx := g.pos()
+	g.emit(0) // ADR X0, return_point (placeholder)
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X0, SP, 0))
+
+	// Save index
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+
+	for i, target := range s.Targets {
+		g.emit(encLdrUoff64(X9, SP, 0))
+		g.emit(encCmpImm(1, X9, uint32(i+1)))
+		skipIdx := g.pos()
+		g.emit(0) // B.NE .skip
+		if addr, ok := g.lineAddr[target]; ok {
+			g.emit(encB(addr - g.pos()))
+		} else {
+			g.patches = append(g.patches, gotoPatch{g.pos(), target, lineNum})
+			g.emit(0)
+		}
+		g.code[skipIdx] = encBcond(COND_NE, g.pos()-skipIdx)
+	}
+
+	// Pop index slot
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+	// Pop return frame (fall-through, no GOSUB taken)
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+
+	// return_point: patch ADR
+	returnPoint := g.pos()
+	adrByteOff := (returnPoint - adrIdx) * 4
+	g.code[adrIdx] = encAdr(X0, adrByteOff)
 }
 
 // --- Expression compilation ---
