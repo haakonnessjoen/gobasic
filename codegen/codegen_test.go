@@ -37,6 +37,7 @@ func runNative(t *testing.T, source string) string {
 	// run
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(binPath)
+	cmd.Dir = filepath.Dir(binPath) // set working dir to temp dir for file I/O tests
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -1742,6 +1743,24 @@ func TestNative_ResumeLineNum(t *testing.T) {
 	got := runNative(t, src)
 	if got != "line30\n" {
 		t.Errorf("RESUME line: got %q, want %q", got, "line30\n")
+	}
+}
+
+// --- File I/O tests ---
+
+func TestNative_FileIO_WriteRead(t *testing.T) {
+	src := "10 OPEN \"test.tmp\" FOR OUTPUT AS #1\n20 PRINT #1, \"hello\"\n30 CLOSE #1\n40 OPEN \"test.tmp\" FOR INPUT AS #1\n50 LINE INPUT #1, A$\n60 CLOSE #1\n70 PRINT A$\n"
+	got := runNative(t, src)
+	if got != "hello\n" {
+		t.Errorf("File I/O write/read: got %q, want %q", got, "hello\n")
+	}
+}
+
+func TestNative_EOF(t *testing.T) {
+	src := "10 OPEN \"eof.tmp\" FOR OUTPUT AS #1\n20 PRINT #1, \"line1\"\n30 CLOSE #1\n40 OPEN \"eof.tmp\" FOR INPUT AS #1\n50 LINE INPUT #1, A$\n60 IF EOF(1) THEN PRINT \"eof\"\n70 CLOSE #1\n"
+	got := runNative(t, src)
+	if got != "eof\n" {
+		t.Errorf("EOF: got %q, want %q", got, "eof\n")
 	}
 }
 

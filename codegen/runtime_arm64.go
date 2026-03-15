@@ -1952,3 +1952,225 @@ func (g *basicARM64Gen) emitPrintusingSubroutine() {
 	g.emit(encLdpPost64(X29, X30, SP, 128))
 	g.emit(encRet())
 }
+
+// --- ReadlineFile subroutine ---
+// Reads a line from file descriptor.
+// Input: X0 = fd. Output: X9 = pointer to line, X10 = length (excluding newline).
+// Bumps X21 by the bytes read. Clobbers X0-X3, X9-X15.
+
+func (g *basicARM64Gen) emitReadlineFileSubroutine() {
+	g.emit(encStpPre64(X29, X30, SP, -32))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Save fd to stack
+	g.emit(encStrUoff64(X0, SP, 16))
+
+	// X13 = start of allocation (X21), X14 = byte count
+	g.emit(encMovReg(1, X13, X21))
+	g.emit(encMovz(1, X14, 0, 0))
+
+	// .readloop:
+	readLoop := g.pos()
+	// read(fd, X21, 1) — read one byte into current X21 position
+	g.emit(encLdrUoff64(X0, SP, 16)) // fd
+	g.emit(encMovReg(1, X1, X21))    // buffer = current alloc pointer
+	g.emit(encMovz(0, X2, 1, 0))    // count = 1
+	g.emit(encMovz(0, X16, 3, 0))   // read syscall
+	g.emit(encSvc(0x80))
+
+	// Check if read returned 0 (EOF)
+	cbzEof := g.pos()
+	g.emit(0) // placeholder CBZ X0, .done
+
+	// Check if byte is '\n'
+	g.emit(encLdrb(X15, X21, 0))
+	g.emit(encCmpImm(0, X15, '\n'))
+	newlineBranch := g.pos()
+	g.emit(0) // placeholder B.EQ .done
+
+	// Check if byte is '\r' — skip it
+	g.emit(encCmpImm(0, X15, '\r'))
+	crBranch := g.pos()
+	g.emit(0) // B.EQ .readloop (skip \r, don't count it)
+
+	// Not newline or CR: advance pointer and counter
+	g.emit(encAddImm(1, X21, X21, 1, 0))
+	g.emit(encAddImm(1, X14, X14, 1, 0))
+
+	g.emit(encB(readLoop - g.pos()))
+
+	// .skip_cr: go back to read loop without advancing
+	crAddr := g.pos()
+	g.code[crBranch] = encBcond(COND_EQ, crAddr-crBranch)
+	g.emit(encB(readLoop - g.pos()))
+
+	// .done:
+	doneAddr := g.pos()
+	g.code[cbzEof] = encCbz(1, X0, doneAddr-cbzEof)
+	g.code[newlineBranch] = encBcond(COND_EQ, doneAddr-newlineBranch)
+
+	// Result: X9 = line start, X10 = length
+	g.emit(encMovReg(1, X9, X13))
+	g.emit(encMovReg(1, X10, X14))
+
+	g.emit(encLdpPost64(X29, X30, SP, 32))
+	g.emit(encRet())
+}
+
+// --- PrintnumFile subroutine ---
+// Like printnum but writes to an arbitrary fd.
+// Input: D0 = value to print, X9 = fd. Clobbers X0-X15, D0-D4.
+
+func (g *basicARM64Gen) emitPrintnumFileSubroutine() {
+	// STP X29, X30, [SP, #-96]!
+	g.emit(encStpPre64(X29, X30, SP, -96))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+	// Save fd at [SP+8]
+	g.emit(encStrUoff64(X9, SP, 8))
+	// X15 = SP + 16 (output buffer pointer)
+	g.emit(encAddImm(1, X15, SP, 16, 0))
+
+	// Check for Inf/NaN
+	g.emit(encFmovFromGen(D1, XZR))
+	g.emit(encFmul(D2, D0, D1))
+	g.emit(encFcmp(D2, D2))
+	notInfBranch := g.pos()
+	g.emit(0) // B.VC .not_inf
+	// Inf: print sign if negative, print "Inf", return
+	g.emit(encFmovToGen(X9, D0))
+	notNegBranch := g.pos()
+	g.emit(0) // TBZ X9, #63, .notneg
+	g.emit(encMovz(0, X13, '-', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	notNegAddr := g.pos()
+	g.code[notNegBranch] = encTbz(X9, 63, notNegAddr-notNegBranch)
+	g.emit(encMovz(0, X13, 'I', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encMovz(0, X13, 'n', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encMovz(0, X13, 'f', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	// Write to fd
+	g.emit(encLdrUoff64(X0, SP, 8))          // fd
+	g.emit(encAddImm(1, X1, SP, 16, 0))      // buf
+	g.emit(encSubReg(1, X2, X15, X1))        // len
+	g.emit(encMovz(0, X16, 4, 0))
+	g.emit(encSvc(0x80))
+	g.emit(encLdpPost64(X29, X30, SP, 96))
+	g.emit(encRet())
+	g.code[notInfBranch] = encBcond(COND_VC, g.pos()-notInfBranch)
+
+	// Handle sign
+	g.emit(encFmovToGen(X9, D0))
+	nonnegBranch := g.pos()
+	g.emit(0) // TBZ X9, #63
+	g.emit(encFneg(D0, D0))
+	g.emit(encMovz(0, X13, '-', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.code[nonnegBranch] = encTbz(X9, 63, g.pos()-nonnegBranch)
+
+	// Split integer and fractional parts
+	g.emit(encFcvtzs(X9, D0))
+	g.emit(encScvtf(D1, X9))
+	g.emit(encFsub(D2, D0, D1))
+
+	// Format integer part reversed into scratch [SP+64..SP+83]
+	g.emit(encAddImm(1, X10, SP, 64, 0))
+	g.emit(encMovz(1, X11, 0, 0))
+	g.emit(encMovz(1, X12, 10, 0))
+
+	zeroBranch := g.pos()
+	g.emit(0) // CBZ X9, .zero
+
+	intloopAddr := g.pos()
+	copyintBranch := g.pos()
+	g.emit(0) // CBZ X9, .copyint
+	g.emit(encUdiv(1, X13, X9, X12))
+	g.emit(encMsub(1, X14, X13, X12, X9))
+	g.emit(encAddImm(0, X14, X14, '0', 0))
+	g.emit(encAddReg(1, X0, X10, X11))
+	g.emit(encStrb(X14, X0, 0))
+	g.emit(encAddImm(1, X11, X11, 1, 0))
+	g.emit(encMovReg(1, X9, X13))
+	g.emit(encB(intloopAddr - g.pos()))
+
+	zeroAddr := g.pos()
+	g.code[zeroBranch] = encCbz(1, X9, zeroAddr-zeroBranch)
+	g.emit(encMovz(0, X14, '0', 0))
+	g.emit(encStrb(X14, X10, 0))
+	g.emit(encMovz(1, X11, 1, 0))
+
+	copyintAddr := g.pos()
+	g.code[copyintBranch] = encCbz(1, X9, copyintAddr-copyintBranch)
+	g.emit(encSubImm(1, X13, X11, 1, 0))
+	revloopAddr := g.pos()
+	g.emit(encAddReg(1, X0, X10, X13))
+	g.emit(encLdrb(X14, X0, 0))
+	g.emit(encStrb(X14, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encSubsImm(1, X13, X13, 1))
+	g.emit(encBcond(COND_GE, revloopAddr-g.pos()))
+
+	// Fractional part
+	g.emit(encFcmpZero(D2))
+	writeBranch := g.pos()
+	g.emit(0) // B.EQ .write
+
+	g.emit(encMovz(0, X13, '.', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+
+	g.emit(encMovReg(1, X3, X15)) // frac start
+
+	g.emit(encMovz(1, X11, 9, 0))
+
+	fracloopAddr := g.pos()
+	fracExitBranch := g.pos()
+	g.emit(0) // CBZ X11
+
+	g.emit(encMovz(1, X13, 10, 0))
+	g.emit(encScvtf(D3, X13))
+	g.emit(encFmul(D2, D2, D3))
+	g.emit(encFcvtzs(X13, D2))
+	g.emit(encScvtf(D4, X13))
+	g.emit(encFsub(D2, D2, D4))
+	g.emit(encAddImm(0, X13, X13, '0', 0))
+	g.emit(encStrb(X13, X15, 0))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encSubImm(1, X11, X11, 1, 0))
+	g.emit(encB(fracloopAddr - g.pos()))
+
+	fracExitAddr := g.pos()
+	g.code[fracExitBranch] = encCbz(1, X11, fracExitAddr-fracExitBranch)
+
+	// Trim trailing zeros
+	trimloopAddr := g.pos()
+	g.emit(encSubImm(1, X15, X15, 1, 0))
+	g.emit(encLdrb(X13, X15, 0))
+	g.emit(encCmpImm(0, X13, '0'))
+	g.emit(encBcond(COND_EQ, trimloopAddr-g.pos()))
+	g.emit(encCmpImm(0, X13, '.'))
+	trimDotBranch := g.pos()
+	g.emit(0) // B.EQ .write
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+
+	// .write:
+	writeAddr := g.pos()
+	g.code[writeBranch] = encBcond(COND_EQ, writeAddr-writeBranch)
+	g.code[trimDotBranch] = encBcond(COND_EQ, writeAddr-trimDotBranch)
+
+	// write(fd, buf, len)
+	g.emit(encAddImm(1, X1, SP, 16, 0))
+	g.emit(encSubReg(1, X2, X15, X1))
+	g.emit(encLdrUoff64(X0, SP, 8)) // fd
+	g.emit(encMovz(0, X16, 4, 0))
+	g.emit(encSvc(0x80))
+
+	g.emit(encLdpPost64(X29, X30, SP, 96))
+	g.emit(encRet())
+}

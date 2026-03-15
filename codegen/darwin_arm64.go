@@ -39,6 +39,19 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.emit(0) // [3] placeholder ADD  X20
 	g.emit(0) // [4] placeholder ADD  X21, X20, #nextVar (string alloc bump pointer)
 
+	// Initialize file table: fd=-1, mode=0, peek=-1 for each of 3 slots
+	// We need to wait until X20 is loaded, which happens at runtime when ADRP/ADD are patched.
+	// But since BSS is zero-initialized, fd=0 and peek=0 by default.
+	// We need to set fd=-1 and peek=-1 for each slot.
+	// Use X9 = -1 (0xFFFFFFFFFFFFFFFF)
+	g.emit(encOrn(1, X9, XZR, XZR)) // MVN X9, XZR → X9 = -1
+	for i := 0; i < 3; i++ {
+		slotOff := g.fileTable + i*24
+		g.emit(encStrUoff64(X9, X20, uint32(slotOff)))    // fd = -1
+		// mode is at slotOff+8, leave as 0 (closed)
+		g.emit(encStrUoff64(X9, X20, uint32(slotOff+16))) // peek = -1
+	}
+
 	// Emit default array initializations (undimensioned arrays get DIM(10) per dimension)
 	for _, name := range g.defaultArrayInits {
 		info := g.arrays[name]
@@ -107,6 +120,14 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	// Emit error dispatch subroutine
 	g.errorDispatchAddr = g.pos()
 	g.emitErrorDispatchSubroutine()
+
+	// Emit readlineFile subroutine (reads a line from an arbitrary fd)
+	g.readlineFileAddr = g.pos()
+	g.emitReadlineFileSubroutine()
+
+	// Emit printnumFile subroutine (prints a number to an arbitrary fd)
+	g.printnumFileAddr = g.pos()
+	g.emitPrintnumFileSubroutine()
 
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
@@ -237,6 +258,13 @@ type basicARM64Gen struct {
 
 	onErrorPatches []onErrorPatch // forward-reference patches for ON ERROR GOTO
 
+	// File I/O (OPEN, CLOSE, PRINT#, INPUT#, LINE INPUT#, EOF)
+	fileTable          int   // heap offset: 3 slots * 24 bytes
+	readlineFileAddr   int   // instruction index of readlineFile subroutine
+	readlineFileCalls  []int // instruction indices of BL readlineFile placeholders
+	printnumFileAddr   int   // instruction index of printnumFile subroutine
+	printnumFileCalls  []int // instruction indices of BL printnumFile placeholders
+
 	// DIM arrays
 	arrays     map[string]arrayInfo
 	optionBase int // 0 or 1
@@ -352,7 +380,7 @@ var numericBuiltins = map[string]bool{
 	"LEN": true, "ASC": true, "VAL": true, "INSTR": true,
 	"SQR": true, "INT": true, "ABS": true, "SGN": true,
 	"SIN": true, "COS": true, "TAN": true, "ATN": true,
-	"EXP": true, "LOG": true, "RND": true,
+	"EXP": true, "LOG": true, "RND": true, "EOF": true,
 }
 
 func (g *basicARM64Gen) collectConstants(program *parser.Program) {
@@ -384,6 +412,10 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.nextVar += 8
 	g.resumeNextAddr = g.nextVar
 	g.nextVar += 8
+	// Allocate heap space for file I/O table (3 slots * 24 bytes)
+	// Per slot: fd(8) + mode(8) + peek_byte(8)
+	g.fileTable = g.nextVar
+	g.nextVar += 3 * 24
 
 	for _, line := range program.Lines {
 		g.collectFromStatement(line.Statement)
@@ -567,6 +599,28 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 		g.collectFromExpr(s.Code)
 	case *parser.ResumeStatement:
 		// nothing to collect
+	case *parser.OpenStatement:
+		g.collectFromExpr(s.Filename)
+		g.collectFromExpr(s.FileNum)
+	case *parser.CloseStatement:
+		for _, fn := range s.FileNums {
+			g.collectFromExpr(fn)
+		}
+	case *parser.PrintFileStatement:
+		g.collectFromExpr(s.FileNum)
+		for _, item := range s.Items {
+			if item.Expr != nil {
+				g.collectFromExpr(item.Expr)
+			}
+		}
+	case *parser.InputFileStatement:
+		g.collectFromExpr(s.FileNum)
+		for _, v := range s.Variables {
+			g.allocVar(v)
+		}
+	case *parser.LineInputFileStatement:
+		g.collectFromExpr(s.FileNum)
+		g.allocVar(s.Variable)
 	case *parser.CompoundStatement:
 		for _, sub := range s.Statements {
 			g.collectFromStatement(sub)
@@ -706,6 +760,16 @@ func (g *basicARM64Gen) compileStatement(stmt parser.Statement, lineNum int) {
 		g.compileError(s, lineNum)
 	case *parser.ResumeStatement:
 		g.compileResume(s, lineNum)
+	case *parser.OpenStatement:
+		g.compileOpen(s, lineNum)
+	case *parser.CloseStatement:
+		g.compileClose(s, lineNum)
+	case *parser.PrintFileStatement:
+		g.compilePrintFile(s, lineNum)
+	case *parser.LineInputFileStatement:
+		g.compileLineInputFile(s, lineNum)
+	case *parser.InputFileStatement:
+		g.compileInputFile(s, lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported statement type %T\n", lineNum, stmt)
 		os.Exit(1)
@@ -2331,6 +2395,14 @@ func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, l
 		g.emit(encFcvtzs(X9, D0)) // argument as int
 		g.rndCalls = append(g.rndCalls, g.pos())
 		g.emit(0) // BL rnd placeholder
+	case "EOF":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: EOF requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.emit(encFcvtzs(X9, D0)) // X9 = file number (1-based)
+		g.compileEof(lineNum)
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported numeric function %s\n", lineNum, e.Name)
 		os.Exit(1)
@@ -2385,6 +2457,347 @@ func (g *basicARM64Gen) compileDefFnCall(e *parser.ArrayAccessExpression, lineNu
 	// Restore result
 	g.emit(encLdrFpUoff(D0, SP, 0))
 	g.emit(encAddImm(1, SP, SP, uint32(16+frameSize), 0))
+}
+
+// --- File I/O (OPEN, CLOSE, PRINT#, LINE INPUT#, INPUT#, EOF) ---
+
+// fileSlotOff returns the heap offset for file slot (1-based file number).
+// Each slot is 24 bytes: fd(8) + mode(8) + peek(8).
+func (g *basicARM64Gen) fileSlotOff(slotIdx int) int {
+	return g.fileTable + (slotIdx-1)*24
+}
+
+// emitLoadFileSlotAddr loads the heap address of a file slot into X11.
+// Input: X9 = file number (1-based). Clobbers X9, X10, X11.
+func (g *basicARM64Gen) emitLoadFileSlotAddr() {
+	// slot offset = fileTable + (X9-1)*24
+	g.emit(encSubImm(1, X9, X9, 1, 0))       // X9 = file_num - 1
+	g.emit(encMovz(1, X10, 24, 0))            // X10 = 24
+	g.emit(encMadd(1, X9, X9, X10, XZR))      // X9 = (file_num-1) * 24
+	emitMovImm(&g.code, 1, X10, uint64(g.fileTable))
+	g.emit(encAddReg(1, X9, X9, X10))          // X9 = fileTable + offset
+	g.emit(encAddReg(1, X11, X20, X9))         // X11 = heap_base + slot_offset
+}
+
+func (g *basicARM64Gen) compileOpen(s *parser.OpenStatement, lineNum int) {
+	// Evaluate filename string → (X9=ptr, X10=len)
+	g.compileStringExpr(s.Filename, lineNum)
+	// Save filename ptr/len to stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+	g.emit(encStrUoff64(X10, SP, 8))
+
+	// Evaluate file number → X9
+	g.compileExpr(s.FileNum, lineNum)
+	g.emit(encFcvtzs(X9, D0)) // X9 = file number (1-based)
+
+	// Save file number
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X9, SP, 0))
+
+	// Restore filename ptr/len → X11=ptr, X12=len
+	g.emit(encLdrUoff64(X11, SP, 16))
+	g.emit(encLdrUoff64(X12, SP, 24))
+
+	// Copy filename to heap as null-terminated C string
+	// Alloc len+1 bytes from string area (X21)
+	g.emit(encAddImm(1, X13, X12, 1, 0)) // X13 = len+1
+	g.emit(encMovReg(1, X14, X21))         // X14 = dest ptr (alloc start)
+
+	// Copy bytes
+	g.emit(encMovz(1, X15, 0, 0)) // index
+	copyLoop := g.pos()
+	g.emit(encCmpReg(1, X15, X12))
+	copyDone := g.pos()
+	g.emit(0) // B.GE .done
+	g.emit(encLdrbReg(X0, X11, X15))
+	g.emit(encStrbReg(X0, X14, X15))
+	g.emit(encAddImm(1, X15, X15, 1, 0))
+	g.emit(encB(copyLoop - g.pos()))
+	g.code[copyDone] = encBcond(COND_GE, g.pos()-copyDone)
+
+	// Null terminate
+	g.emit(encStrbReg(XZR, X14, X12))
+	// Bump allocator
+	g.emit(encAddReg(1, X21, X21, X13))
+
+	// X14 = filename C string address
+	// Now call open syscall
+	// Determine flags based on mode
+	var flags uint64
+	switch s.Mode {
+	case "INPUT":
+		flags = 0 // O_RDONLY
+	case "OUTPUT":
+		flags = 0x601 // O_WRONLY | O_CREAT | O_TRUNC
+	case "APPEND":
+		flags = 0x209 // O_WRONLY | O_CREAT | O_APPEND
+	default:
+		flags = 0 // default to read
+	}
+
+	// syscall open: X0=path, X1=flags, X2=mode, X16=5
+	g.emit(encMovReg(1, X0, X14))                  // path
+	emitMovImm(&g.code, 1, X1, flags)              // flags
+	emitMovImm(&g.code, 1, X2, 0x1A4)              // mode = 0644
+	g.emit(encMovz(0, X16, 5, 0))                  // open syscall
+	g.emit(encSvc(0x80))
+	// X0 = fd (or negative on error)
+
+	// Restore file number
+	g.emit(encLdrUoff64(X9, SP, 0))
+	g.emit(encAddImm(1, SP, SP, 32, 0)) // pop both frames
+
+	// Compute slot address: X11 = heap + fileTable + (filenum-1)*24
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X0, SP, 0)) // save fd
+	g.emitLoadFileSlotAddr()         // X11 = slot addr
+	g.emit(encLdrUoff64(X0, SP, 0)) // restore fd
+	g.emit(encAddImm(1, SP, SP, 16, 0))
+
+	// Store fd in slot
+	g.emit(encStrUoff64(X0, X11, 0))
+
+	// Store mode: 1=INPUT, 2=OUTPUT, 3=APPEND
+	var modeVal uint64
+	switch s.Mode {
+	case "INPUT":
+		modeVal = 1
+	case "OUTPUT":
+		modeVal = 2
+	case "APPEND":
+		modeVal = 3
+	default:
+		modeVal = 1
+	}
+	emitMovImm(&g.code, 1, X9, modeVal)
+	g.emit(encStrUoff64(X9, X11, 8))
+
+	// Store peek = -1 (no peek)
+	g.emit(encOrn(1, X9, XZR, XZR)) // X9 = -1
+	g.emit(encStrUoff64(X9, X11, 16))
+}
+
+func (g *basicARM64Gen) compileClose(s *parser.CloseStatement, lineNum int) {
+	for _, fnExpr := range s.FileNums {
+		g.compileExpr(fnExpr, lineNum)
+		g.emit(encFcvtzs(X9, D0)) // X9 = file number
+
+		// Load slot address
+		g.emitLoadFileSlotAddr() // X11 = slot addr
+
+		// Load fd
+		g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
+		// syscall close
+		g.emit(encMovz(0, X16, 6, 0))
+		g.emit(encSvc(0x80))
+
+		// Reload slot (X11 was clobbered by syscall? No — syscall only clobbers X0, X16, flags)
+		// Actually, syscall preserves X1-X15, X19-X28. X11 should be fine.
+		// Mark slot as closed: fd=-1, mode=0, peek=-1
+		g.emit(encOrn(1, X9, XZR, XZR)) // X9 = -1
+		g.emit(encStrUoff64(X9, X11, 0))    // fd = -1
+		g.emit(encStrUoff64(XZR, X11, 8))   // mode = 0
+		g.emit(encStrUoff64(X9, X11, 16))   // peek = -1
+	}
+}
+
+func (g *basicARM64Gen) compilePrintFile(s *parser.PrintFileStatement, lineNum int) {
+	// Evaluate file number, load fd, save to stack
+	g.compileExpr(s.FileNum, lineNum)
+	g.emit(encFcvtzs(X9, D0))
+
+	g.emitLoadFileSlotAddr() // X11 = slot addr
+	g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
+
+	// Save fd on stack
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X0, SP, 0))
+
+	trailingNewline := true
+	for _, item := range s.Items {
+		if item.Expr != nil {
+			if sl, ok := item.Expr.(*parser.StringLiteral); ok {
+				// Write string literal to fd
+				g.emit(encLdrUoff64(X0, SP, 0)) // fd
+				ref := g.strings[sl.Value]
+				if ref.offset == 0 {
+					g.emit(encMovReg(1, X1, X19))
+				} else if ref.offset <= 0xFFF {
+					g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
+				} else {
+					emitMovImm(&g.code, 1, X1, uint64(ref.offset))
+					g.emit(encAddReg(1, X1, X19, X1))
+				}
+				emitMovImm(&g.code, 1, X2, uint64(ref.length))
+				g.emit(encMovz(0, X16, 4, 0))
+				g.emit(encSvc(0x80))
+			} else if isStringExpr(item.Expr) {
+				g.compileStringExpr(item.Expr, lineNum)
+				// Write (X9, X10) to fd
+				g.emit(encLdrUoff64(X0, SP, 0)) // fd
+				g.emit(encMovReg(1, X1, X9))
+				g.emit(encMovReg(1, X2, X10))
+				g.emit(encMovz(0, X16, 4, 0))
+				g.emit(encSvc(0x80))
+			} else {
+				// Numeric expression: evaluate to D0, call printnumFile with fd
+				g.compileExpr(item.Expr, lineNum)
+				g.emit(encLdrUoff64(X9, SP, 0)) // X9 = fd (passed to subroutine)
+				g.printnumFileCalls = append(g.printnumFileCalls, g.pos())
+				g.emit(0) // BL printnumFile placeholder
+			}
+		}
+		if item.Separator == ";" {
+			trailingNewline = false
+		} else if item.Separator == "," {
+			// Write tab to fd
+			g.emit(encLdrUoff64(X0, SP, 0)) // fd
+			ref := g.strings["\t"]
+			if ref.offset <= 0xFFF {
+				g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
+			} else {
+				emitMovImm(&g.code, 1, X1, uint64(ref.offset))
+				g.emit(encAddReg(1, X1, X19, X1))
+			}
+			g.emit(encMovz(0, X2, 1, 0))
+			g.emit(encMovz(0, X16, 4, 0))
+			g.emit(encSvc(0x80))
+			trailingNewline = false
+		} else {
+			trailingNewline = true
+		}
+	}
+	if trailingNewline {
+		// Write newline to fd
+		g.emit(encLdrUoff64(X0, SP, 0)) // fd
+		ref := g.strings["\n"]
+		if ref.offset <= 0xFFF {
+			g.emit(encAddImm(1, X1, X19, uint32(ref.offset), 0))
+		} else {
+			emitMovImm(&g.code, 1, X1, uint64(ref.offset))
+			g.emit(encAddReg(1, X1, X19, X1))
+		}
+		g.emit(encMovz(0, X2, 1, 0))
+		g.emit(encMovz(0, X16, 4, 0))
+		g.emit(encSvc(0x80))
+	}
+
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop fd frame
+}
+
+func (g *basicARM64Gen) compileLineInputFile(s *parser.LineInputFileStatement, lineNum int) {
+	// Evaluate file number, get fd
+	g.compileExpr(s.FileNum, lineNum)
+	g.emit(encFcvtzs(X9, D0))
+
+	g.emitLoadFileSlotAddr() // X11 = slot addr
+	g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
+
+	// Save slot addr on stack for peek byte handling
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X11, SP, 0)) // save slot addr
+
+	// Call readlineFile(X0=fd) → (X9=ptr, X10=len)
+	g.readlineFileCalls = append(g.readlineFileCalls, g.pos())
+	g.emit(0) // BL readlineFile placeholder
+
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop slot frame
+
+	// Store to string variable
+	off := g.vars[s.Variable]
+	g.emit(encStrUoff64(X9, X20, uint32(off)))
+	g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+}
+
+func (g *basicARM64Gen) compileInputFile(s *parser.InputFileStatement, lineNum int) {
+	// Evaluate file number, get fd
+	g.compileExpr(s.FileNum, lineNum)
+	g.emit(encFcvtzs(X9, D0))
+
+	g.emitLoadFileSlotAddr() // X11 = slot addr
+	g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
+
+	// Save fd and slot addr
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X0, SP, 0))  // fd
+	g.emit(encStrUoff64(X11, SP, 8)) // slot addr
+
+	for _, varName := range s.Variables {
+		// Call readlineFile(fd) → (X9=ptr, X10=len)
+		g.emit(encLdrUoff64(X0, SP, 0)) // fd
+		g.readlineFileCalls = append(g.readlineFileCalls, g.pos())
+		g.emit(0) // BL readlineFile placeholder
+
+		off := g.vars[varName]
+		if isStringVar(varName) {
+			g.emit(encStrUoff64(X9, X20, uint32(off)))
+			g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+		} else {
+			// Parse number from string
+			g.atofCalls = append(g.atofCalls, g.pos())
+			g.emit(0) // BL atof → D0
+			g.emit(encStrFpUoff(D0, X20, uint32(off)))
+		}
+	}
+
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop frame
+}
+
+// compileEof: X9 = file number (1-based), result in D0 (-1 if EOF, 0 if not)
+func (g *basicARM64Gen) compileEof(lineNum int) {
+	// Compute slot address
+	g.emitLoadFileSlotAddr() // X11 = slot addr
+
+	// Check peek byte first — if >= 0, not EOF
+	g.emit(encLdrUoff64(X12, X11, 16)) // X12 = peek byte
+
+	// Save X11 (slot addr)
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encStrUoff64(X11, SP, 0))
+
+	// If peek >= 0, not EOF
+	// Check sign bit: TBZ X12, #63, .not_eof (bit 63 = 0 means positive, meaning we have a peek byte)
+	notEofBranch := g.pos()
+	g.emit(0) // TBZ X12, #63, .not_eof
+
+	// No peek byte — try reading one byte from fd
+	g.emit(encLdrUoff64(X0, X11, 0)) // X0 = fd
+	// read(fd, buf, 1) — use a byte on the stack as buffer
+	g.emit(encSubImm(1, SP, SP, 16, 0))
+	g.emit(encMovReg(1, X1, SP)) // buffer = SP
+	g.emit(encMovz(0, X2, 1, 0))  // count = 1
+	g.emit(encMovz(0, X16, 3, 0)) // read syscall
+	g.emit(encSvc(0x80))
+
+	// X0 = bytes read (0 = EOF, 1 = got a byte)
+	eofBranch := g.pos()
+	g.emit(0) // CBZ X0, .eof
+
+	// Got a byte — store as peek byte in slot
+	g.emit(encLdrb(X12, SP, 0)) // X12 = the byte
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop read buffer
+	g.emit(encLdrUoff64(X11, SP, 0)) // restore slot addr
+	g.emit(encStrUoff64(X12, X11, 16)) // store peek byte
+
+	// Not EOF: D0 = 0
+	notEofAddr := g.pos()
+	g.code[notEofBranch] = encTbz(X12, 63, notEofAddr-notEofBranch)
+	g.emit(encFmovFromGen(D0, XZR))
+	endBranch := g.pos()
+	g.emit(0) // B .end
+
+	// .eof: D0 = -1
+	eofAddr := g.pos()
+	g.code[eofBranch] = encCbz(1, X0, eofAddr-eofBranch)
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop read buffer
+	trueOff := g.addFloat64(-1.0)
+	g.emit(encLdrFpUoff(D0, X19, uint32(trueOff)))
+
+	// .end:
+	endAddr := g.pos()
+	g.code[endBranch] = encB(endAddr - endBranch)
+	g.emit(encAddImm(1, SP, SP, 16, 0)) // pop saved X11
 }
 
 // --- ON ERROR GOTO / ERROR / RESUME ---
@@ -2644,6 +3057,16 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL error_dispatch calls
 	for _, idx := range g.errorDispatchCalls {
 		g.code[idx] = encBl(g.errorDispatchAddr - idx)
+	}
+
+	// Patch BL readlineFile calls
+	for _, idx := range g.readlineFileCalls {
+		g.code[idx] = encBl(g.readlineFileAddr - idx)
+	}
+
+	// Patch BL printnumFile calls
+	for _, idx := range g.printnumFileCalls {
+		g.code[idx] = encBl(g.printnumFileAddr - idx)
 	}
 
 	// Build binary
