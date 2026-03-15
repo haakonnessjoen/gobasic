@@ -441,3 +441,105 @@ func (g *basicARM64Gen) emitAtofSubroutine() {
 	g.emit(encLdpPost64(X29, X30, SP, 16))
 	g.emit(encRet())
 }
+
+// --- Pow subroutine ---
+// Input: D1 = base, D0 = exponent. Output: D0 = base^exponent.
+// Handles integer exponents via exponentiation by squaring.
+// Negative integer exponents compute base^|exp| then invert.
+// Non-integer exponents return 0 (placeholder for Task 7).
+// Clobbers X9-X10, D0-D4.
+
+func (g *basicARM64Gen) emitPowSubroutine() {
+	oneOff := g.addFloat64(1.0)
+
+	// Prologue
+	g.emit(encStpPre64(X29, X30, SP, -48))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Save base and exponent to stack
+	g.emit(encStrFpUoff(D1, SP, 16)) // [SP+16] = base
+	g.emit(encStrFpUoff(D0, SP, 24)) // [SP+24] = exponent
+
+	// Special case: x^0 = 1
+	g.emit(encFcmpZero(D0))
+	returnOneBranch := g.pos()
+	g.emit(0) // placeholder B.EQ .return_one
+
+	// Check if exponent is integer
+	g.emit(encFcvtzs(X9, D0)) // X9 = int(exp)
+	g.emit(encScvtf(D2, X9))  // D2 = double(int(exp))
+	g.emit(encFcmp(D0, D2))
+	nonIntBranch := g.pos()
+	g.emit(0) // placeholder B.NE .non_integer
+
+	// Check sign of exponent; X10 = negative flag
+	g.emit(encMovz(1, X10, 0, 0)) // X10 = 0 (positive)
+	negExpBranch := g.pos()
+	g.emit(0) // placeholder TBNZ X9, #63, .neg_exp
+	startSqBranch := g.pos()
+	g.emit(0) // placeholder B .start_sqloop
+
+	// .neg_exp: negate exponent, set flag
+	negExpAddr := g.pos()
+	g.code[negExpBranch] = encTbnz(X9, 63, negExpAddr-negExpBranch)
+	g.emit(encMovz(1, X10, 1, 0))     // mark negative
+	g.emit(encSubReg(1, X9, XZR, X9)) // X9 = |exponent|
+
+	// .start_sqloop: save neg flag, init loop
+	startSqAddr := g.pos()
+	g.code[startSqBranch] = encB(startSqAddr - startSqBranch)
+	g.emit(encStrUoff64(X10, SP, 32))              // [SP+32] = neg flag
+	g.emit(encLdrFpUoff(D3, X19, uint32(oneOff)))  // D3 = result = 1.0
+	g.emit(encLdrFpUoff(D4, SP, 16))               // D4 = base
+
+	// .sqloop: exponentiation by squaring
+	sqloopAddr := g.pos()
+	sqDoneBranch := g.pos()
+	g.emit(0) // placeholder CBZ X9, .sq_done
+	skipMulBranch := g.pos()
+	g.emit(0) // placeholder TBZ X9, #0, .skip_mul
+	g.emit(encFmul(D3, D3, D4)) // result *= base
+	// .skip_mul:
+	skipMulAddr := g.pos()
+	g.code[skipMulBranch] = encTbz(X9, 0, skipMulAddr-skipMulBranch)
+	g.emit(encFmul(D4, D4, D4))        // base *= base
+	g.emit(encLsr(1, X9, X9, 1))       // exp >>= 1
+	g.emit(encB(sqloopAddr - g.pos())) // B .sqloop
+
+	// .sq_done: check if we need to invert
+	sqDoneAddr := g.pos()
+	g.code[sqDoneBranch] = encCbz(1, X9, sqDoneAddr-sqDoneBranch)
+	g.emit(encLdrUoff64(X10, SP, 32))
+	returnResultBranch := g.pos()
+	g.emit(0) // placeholder CBZ X10, .return_result
+	// Invert: result = 1.0 / result
+	g.emit(encLdrFpUoff(D0, X19, uint32(oneOff))) // D0 = 1.0
+	g.emit(encFdiv(D3, D0, D3))                   // D3 = 1.0 / D3
+
+	// .return_result: move D3 → D0
+	returnResultAddr := g.pos()
+	g.code[returnResultBranch] = encCbz(1, X10, returnResultAddr-returnResultBranch)
+	// FMOV D0, D3 (double-precision register move)
+	g.emit(0x1E604000 | uint32(D0) | (uint32(D3) << 5))
+	retBranch1 := g.pos()
+	g.emit(0) // placeholder B .ret
+
+	// .return_one: x^0 = 1
+	returnOneAddr := g.pos()
+	g.code[returnOneBranch] = encBcond(COND_EQ, returnOneAddr-returnOneBranch)
+	g.emit(encLdrFpUoff(D0, X19, uint32(oneOff)))
+	retBranch2 := g.pos()
+	g.emit(0) // placeholder B .ret
+
+	// .non_integer: placeholder for Task 7 (exp/log path)
+	nonIntAddr := g.pos()
+	g.code[nonIntBranch] = encBcond(COND_NE, nonIntAddr-nonIntBranch)
+	g.emit(encFmovFromGen(D0, XZR)) // D0 = 0.0
+
+	// .ret: epilogue
+	retAddr := g.pos()
+	g.code[retBranch1] = encB(retAddr - retBranch1)
+	g.code[retBranch2] = encB(retAddr - retBranch2)
+	g.emit(encLdpPost64(X29, X30, SP, 48))
+	g.emit(encRet())
+}

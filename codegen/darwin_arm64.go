@@ -66,6 +66,10 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.atofAddr = g.pos()
 	g.emitAtofSubroutine()
 
+	// Emit pow subroutine
+	g.powAddr = g.pos()
+	g.emitPowSubroutine()
+
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
 		target, ok := g.lineAddr[patch.targetLine]
@@ -107,6 +111,8 @@ type basicARM64Gen struct {
 	readlineCalls   []int
 	atofAddr        int   // instruction index of atof subroutine
 	atofCalls       []int
+	powAddr         int   // instruction index of pow subroutine
+	powCalls        []int
 	oomAddr         int   // instruction index of out-of-memory handler
 	oomPatches      []int // instruction indices of B.GT overflow placeholders
 
@@ -742,10 +748,9 @@ func (g *basicARM64Gen) compileBinaryExpr(e *parser.BinaryExpression, lineNum in
 		g.emit(encScvtf(D0, X9))
 
 	case "^":
-		// Power — not trivial in pure ARM64 without libm. Use repeated multiply for integer exponents.
-		// For now, unsupported.
-		fmt.Fprintf(os.Stderr, "codegen: line %d: ^ operator not yet supported\n", lineNum)
-		os.Exit(1)
+		// D1 = left (base), D0 = right (exponent)
+		g.emit(0) // BL pow placeholder
+		g.powCalls = append(g.powCalls, g.pos()-1)
 
 	// Comparison operators: result is -1.0 (true) or 0.0 (false)
 	case "=":
@@ -1528,6 +1533,11 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL atof calls
 	for _, idx := range g.atofCalls {
 		g.code[idx] = encBl(g.atofAddr - idx)
+	}
+
+	// Patch BL pow calls
+	for _, idx := range g.powCalls {
+		g.code[idx] = encBl(g.powAddr - idx)
 	}
 
 	// Build binary

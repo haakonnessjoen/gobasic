@@ -1167,6 +1167,43 @@ func TestNative_InputRedoAfterContinuation(t *testing.T) {
 	}
 }
 
+// --- Power operator ---
+
+func TestNative_Power_IntExp(t *testing.T) {
+	got := runNative(t, "10 PRINT 2^10\n")
+	if got != "1024\n" {
+		t.Errorf("2^10: got %q, want %q", got, "1024\n")
+	}
+}
+
+func TestNative_Power_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT 5^0\n")
+	if got != "1\n" {
+		t.Errorf("5^0: got %q, want %q", got, "1\n")
+	}
+}
+
+func TestNative_Power_One(t *testing.T) {
+	got := runNative(t, "10 PRINT 3^1\n")
+	if got != "3\n" {
+		t.Errorf("3^1: got %q, want %q", got, "3\n")
+	}
+}
+
+func TestNative_Power_NegBase(t *testing.T) {
+	got := runNative(t, "10 PRINT (-2)^3\n")
+	if got != "-8\n" {
+		t.Errorf("(-2)^3: got %q, want %q", got, "-8\n")
+	}
+}
+
+func TestNative_Power_NegExp(t *testing.T) {
+	got := runNative(t, "10 PRINT 2^(-1)\n20 IF 2^(-1) = 0.5 THEN PRINT \"ok\"\n")
+	if got != "0.5\nok\n" {
+		t.Errorf("2^(-1): got %q, want %q", got, "0.5\nok\n")
+	}
+}
+
 // --- addFloat64 dedup test ---
 
 func TestAddFloat64Dedup(t *testing.T) {
