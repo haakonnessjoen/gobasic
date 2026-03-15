@@ -62,7 +62,12 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 		g.emitDefaultArrayInit(info, dimSize)
 	}
 
+	// Initialize string high-water mark to current X21 (start of free string space)
+	g.emit(encStrUoff64(X21, X20, uint32(g.strMark)))
+
 	for _, line := range program.Lines {
+		// Reset string allocator to high-water mark (reclaim temporaries from previous line)
+		g.emit(encLdrUoff64(X21, X20, uint32(g.strMark)))
 		g.lineAddr[line.Number] = g.pos()
 		g.compileStatement(line.Statement, line.Number)
 	}
@@ -230,7 +235,9 @@ type basicARM64Gen struct {
 	sprintnumAddr   int   // instruction index of sprintnum subroutine
 	sprintnumCalls  []int
 
-	forStack   []forInfo          // active FOR loops awaiting NEXT
+	strMark int // heap offset: string high-water mark for GC reset (8 bytes)
+
+	forStack []forInfo // active FOR loops awaiting NEXT
 	forTemps   map[string][2]int  // variable name → [endOff, stepOff] in heap
 	whileStack []whileInfo        // active WHILE loops awaiting WEND
 
@@ -393,6 +400,9 @@ func (g *basicARM64Gen) collectConstants(program *parser.Program) {
 	g.addString("?Redo from start\n")
 	g.addString("?? ")
 	g.addString("?Unhandled error\n")
+	// Allocate heap space for string GC mark
+	g.strMark = g.nextVar
+	g.nextVar += 8
 	// Allocate heap space for RND state
 	g.rndState = g.nextVar
 	g.nextVar += 8
@@ -789,10 +799,17 @@ func (g *basicARM64Gen) compileLet(s *parser.LetStatement, lineNum int) {
 		g.compileStringExpr(s.Value, lineNum) // result in X9=ptr, X10=len
 		g.emit(encStrUoff64(X9, X20, uint32(off)))
 		g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+		g.emitUpdateStrMark()
 	} else {
 		g.compileExpr(s.Value, lineNum) // result in D0
 		g.emit(encStrFpUoff(D0, X20, uint32(off)))
 	}
+}
+
+// emitUpdateStrMark saves X21 (current string allocator position) to strMark
+// so it won't be reclaimed by the per-line GC reset.
+func (g *basicARM64Gen) emitUpdateStrMark() {
+	g.emit(encStrUoff64(X21, X20, uint32(g.strMark)))
 }
 
 // --- SWAP ---
@@ -1015,6 +1032,7 @@ func (g *basicARM64Gen) compileArrayAssign(s *parser.ArrayAssignStatement, lineN
 		// Store to element
 		g.emit(encStrUoff64(X9, X11, 0))
 		g.emit(encStrUoff64(X10, X11, 8))
+		g.emitUpdateStrMark()
 	} else {
 		// For numeric arrays: evaluate value first, save to stack, compute address, store
 		g.compileExpr(s.Value, lineNum) // D0
@@ -1830,6 +1848,7 @@ func (g *basicARM64Gen) compileLineInput(s *parser.LineInputStatement, lineNum i
 	off := g.vars[s.Variable]
 	g.emit(encStrUoff64(X9, X20, uint32(off)))
 	g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+	g.emitUpdateStrMark()
 }
 
 func (g *basicARM64Gen) compileInput(s *parser.InputStatement, lineNum int) {
@@ -1945,6 +1964,7 @@ func (g *basicARM64Gen) compileInputAssignVar(varName string, redoPatches *[]int
 	if isStringVar(varName) {
 		g.emit(encStrUoff64(X9, X20, uint32(off)))
 		g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+		g.emitUpdateStrMark()
 	} else {
 		// BL atof: (X9, X10) → D0, X0 = 0 success / 1 error
 		g.atofCalls = append(g.atofCalls, g.pos())
@@ -2741,6 +2761,7 @@ func (g *basicARM64Gen) compileLineInputFile(s *parser.LineInputFileStatement, l
 	off := g.vars[s.Variable]
 	g.emit(encStrUoff64(X9, X20, uint32(off)))
 	g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+	g.emitUpdateStrMark()
 }
 
 func (g *basicARM64Gen) compileInputFile(s *parser.InputFileStatement, lineNum int) {
