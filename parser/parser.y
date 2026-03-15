@@ -128,6 +128,11 @@ statement_list:
 		// Trailing colon — no additional statement
 		$$ = $1
 	}
+	| statement_list ';'
+	{
+		// Trailing semicolon — tolerated as statement terminator
+		$$ = $1
+	}
 	;
 
 statement:
