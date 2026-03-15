@@ -1801,3 +1801,19 @@ func TestNative_Swap_String(t *testing.T) {
 		t.Errorf("SWAP string: got %q, want %q", got, "world\nhello\n")
 	}
 }
+
+func TestNative_ReadData_StringArray(t *testing.T) {
+	src := "10 DIM A$(3)\n20 READ A$(1), A$(2), A$(3)\n30 PRINT A$(1)\n40 PRINT A$(2)\n50 PRINT A$(3)\n60 DATA \"hello\", \"world\", \"test\"\n"
+	got := runNative(t, src)
+	if got != "hello\nworld\ntest\n" {
+		t.Errorf("READ into string array: got %q, want %q", got, "hello\nworld\ntest\n")
+	}
+}
+
+func TestNative_ReadData_NumericArray(t *testing.T) {
+	src := "10 DIM Z(3)\n20 FOR I=1 TO 3\n30 READ Z(I)\n40 NEXT\n50 PRINT Z(1)+Z(2)+Z(3)\n60 DATA 10, 20, 30\n"
+	got := runNative(t, src)
+	if got != "60\n" {
+		t.Errorf("READ into numeric array: got %q, want %q", got, "60\n")
+	}
+}

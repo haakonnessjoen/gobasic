@@ -560,7 +560,11 @@ func (g *basicARM64Gen) collectFromStatement(stmt parser.Statement) {
 		g.collectFromExpr(s.Expr)
 	case *parser.ReadStatement:
 		for _, target := range s.Targets {
-			g.allocVar(target.Name)
+			if target.Indices != nil {
+				g.ensureArray(target.Name, len(target.Indices))
+			} else {
+				g.allocVar(target.Name)
+			}
 			for _, idx := range target.Indices {
 				g.collectFromExpr(idx)
 			}
@@ -871,6 +875,9 @@ func (g *basicARM64Gen) emitDefaultArrayInit(info arrayInfo, dimSize int) {
 	emitMovImm(&g.code, 1, X9, uint64(totalBytes))
 	g.emit(encAddReg(1, X21, X21, X9))
 
+	// Update string GC mark so default array allocations aren't reclaimed
+	g.emitUpdateStrMark()
+
 	// Zero-initialize: we rely on BSS being zero-initialized by the OS
 	// Actually, BSS is zero, but bump-allocated space might not be.
 	// For default arrays at startup, X21 points into BSS which IS zero.
@@ -922,6 +929,9 @@ func (g *basicARM64Gen) compileDim(s *parser.DimStatement, lineNum int) {
 
 		// Bump X21 by total bytes
 		g.emit(encAddReg(1, X21, X21, X9))
+
+		// Update string GC mark so DIM allocations aren't reclaimed
+		g.emitUpdateStrMark()
 
 		// Zero-initialize: store 0 for all bytes
 		// Use X10 as counter, X11 as base
@@ -1347,20 +1357,48 @@ func (g *basicARM64Gen) compileRead(s *parser.ReadStatement, lineNum int) {
 		g.emit(encLdrUoff64(X13, X12, 0)) // X13 = type tag (0=num, 1=str)
 		g.emit(encLdrUoff64(X14, X12, 8)) // X14 = payload
 
-		off := g.vars[target.Name]
 		if isStringVar(target.Name) {
-			// String variable: unpack offset (upper 32) and length (lower 32) from payload
+			// String: unpack offset (upper 32) and length (lower 32) from payload
 			g.emit(encLsr(1, X11, X14, 32))                          // X11 = rodata offset
 			g.emit(encMovz(0, X15, 0xFFFF, 0))                       // mask lower 32 bits
 			g.emit(encMovk(0, X15, 0xFFFF, 1))                       // X15 = 0xFFFFFFFF
 			g.emit(encAndReg(1, X10, X14, X15))                      // X10 = length
 			g.emit(encAddReg(1, X9, X19, X11))                       // X9 = ptr (rodata base + offset)
-			g.emit(encStrUoff64(X9, X20, uint32(off)))               // store ptr
-			g.emit(encStrUoff64(X10, X20, uint32(off+8)))            // store len
+			if target.Indices != nil {
+				// Array element: save value, compute address, store
+				g.emit(encSubImm(1, SP, SP, 16, 0))
+				g.emit(encStrUoff64(X9, SP, 0))
+				g.emit(encStrUoff64(X10, SP, 8))
+				info := g.arrays[target.Name]
+				g.compileArrayElementAddr(target.Name, target.Indices, info, lineNum)
+				g.emit(encLdrUoff64(X9, SP, 0))
+				g.emit(encLdrUoff64(X10, SP, 8))
+				g.emit(encAddImm(1, SP, SP, 16, 0))
+				g.emit(encStrUoff64(X9, X11, 0))
+				g.emit(encStrUoff64(X10, X11, 8))
+			} else {
+				// Simple variable
+				off := g.vars[target.Name]
+				g.emit(encStrUoff64(X9, X20, uint32(off)))
+				g.emit(encStrUoff64(X10, X20, uint32(off+8)))
+			}
 		} else {
-			// Numeric variable: payload is float64 bits, reinterpret
+			// Numeric: payload is float64 bits, reinterpret
 			g.emit(encFmovFromGen(D0, X14)) // D0 = value
-			g.emit(encStrFpUoff(D0, X20, uint32(off)))
+			if target.Indices != nil {
+				// Array element: save value, compute address, store
+				g.emit(encSubImm(1, SP, SP, 16, 0))
+				g.emit(encStrFpUoff(D0, SP, 0))
+				info := g.arrays[target.Name]
+				g.compileArrayElementAddr(target.Name, target.Indices, info, lineNum)
+				g.emit(encLdrFpUoff(D0, SP, 0))
+				g.emit(encAddImm(1, SP, SP, 16, 0))
+				g.emit(encStrFpUoff(D0, X11, 0))
+			} else {
+				// Simple variable
+				off := g.vars[target.Name]
+				g.emit(encStrFpUoff(D0, X20, uint32(off)))
+			}
 		}
 
 		// Increment data pointer and store back
