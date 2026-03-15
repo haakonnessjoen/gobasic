@@ -470,6 +470,20 @@ func TestNative_Mod(t *testing.T) {
 	}
 }
 
+func TestNative_IntDivNegative(t *testing.T) {
+	got := runNative(t, "10 PRINT -7 \\ 2\n")
+	if got != "-3\n" {
+		t.Errorf("-7 \\ 2: got %q, want %q", got, "-3\n")
+	}
+}
+
+func TestNative_ModNegative(t *testing.T) {
+	got := runNative(t, "10 PRINT -7 MOD 3\n")
+	if got != "-1\n" {
+		t.Errorf("-7 MOD 3: got %q, want %q", got, "-1\n")
+	}
+}
+
 func TestNative_VariableArithmetic(t *testing.T) {
 	src := "10 LET X = 10\n20 LET Y = X + 5\n30 PRINT Y\n"
 	out := runNative(t, src)

@@ -742,7 +742,7 @@ func (g *basicARM64Gen) compileBinaryExpr(e *parser.BinaryExpression, lineNum in
 		// .ok: normal integer division
 		okAddr := g.pos()
 		g.code[okIdx] = encCbnz(1, X10, okAddr-okIdx)
-		g.emit(encUdiv(1, X9, X9, X10))
+		g.emit(encSdiv(1, X9, X9, X10))
 		g.emit(encScvtf(D0, X9))
 		endAddr := g.pos()
 		g.code[endIdx] = encB(endAddr - endIdx)
@@ -758,7 +758,7 @@ func (g *basicARM64Gen) compileBinaryExpr(e *parser.BinaryExpression, lineNum in
 		g.emit(0) // B .end
 		okAddr := g.pos()
 		g.code[skipIdx] = encCbnz(1, X10, okAddr-skipIdx)
-		g.emit(encUdiv(1, X11, X9, X10))
+		g.emit(encSdiv(1, X11, X9, X10))
 		g.emit(encMsub(1, X9, X11, X10, X9)) // X9 = X9 - X11*X10
 		g.emit(encScvtf(D0, X9))
 		endAddr := g.pos()
