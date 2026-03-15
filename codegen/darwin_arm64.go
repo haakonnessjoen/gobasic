@@ -1695,9 +1695,39 @@ func (g *basicARM64Gen) compileStringExpr(expr parser.Expression, lineNum int) {
 		emitMovImm(&g.code, 1, X10, uint64(ref.length))
 
 	case *parser.VariableExpression:
-		off := g.vars[e.Name]
-		g.emit(encLdrUoff64(X9, X20, uint32(off)))   // ptr
-		g.emit(encLdrUoff64(X10, X20, uint32(off+8))) // len
+		if e.Name == "INKEY$" {
+			// INKEY$: non-blocking single-char read from stdin.
+			// In the native binary, we do a simple blocking 1-byte read
+			// (without raw mode, so Enter is needed). For proper non-blocking
+			// behavior, the terminal must be configured externally.
+			// Allocate 1 byte on heap, read into it.
+			g.emit(encMovz(1, X14, 1, 0))
+			g.emitHeapCheck(X14)
+			g.emit(encMovz(0, X0, 0, 0))   // stdin
+			g.emit(encMovReg(1, X1, X21))   // buf = current alloc ptr
+			g.emit(encMovz(0, X2, 1, 0))   // count = 1
+			g.emit(encMovz(0, X16, 3, 0))  // read syscall
+			g.emit(encSvc(0x80))
+			// If read returned 0 (EOF), return empty string
+			noInput := g.pos()
+			g.emit(0) // CBZ X0, .empty
+			// Got a byte: X9 = ptr, X10 = 1
+			g.emit(encMovReg(1, X9, X21))
+			emitMovImm(&g.code, 1, X10, 1)
+			g.emit(encAddImm(1, X21, X21, 1, 0))
+			doneBranch := g.pos()
+			g.emit(0) // B .done
+			// .empty: X9 = 0, X10 = 0
+			g.code[noInput] = encCbz(1, X0, g.pos()-noInput)
+			g.emit(encMovz(1, X9, 0, 0))
+			g.emit(encMovz(1, X10, 0, 0))
+			// .done:
+			g.code[doneBranch] = encB(g.pos() - doneBranch)
+		} else {
+			off := g.vars[e.Name]
+			g.emit(encLdrUoff64(X9, X20, uint32(off)))   // ptr
+			g.emit(encLdrUoff64(X10, X20, uint32(off+8))) // len
+		}
 
 	case *parser.BinaryExpression:
 		if e.Operator == "+" {

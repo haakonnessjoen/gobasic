@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"sort"
+	"syscall"
 	"strconv"
 	"strings"
 	"time"
@@ -1591,9 +1592,40 @@ func (interp *Interpreter) callBuiltinNoArgs(name string) (Value, error) {
 		// RND without parens is equivalent to RND(1)
 		interp.lastRnd = interp.rng.Float64()
 		return NumValue(interp.lastRnd), nil
+	case "INKEY$":
+		return interp.evalInkey()
 	default:
 		return Value{}, fmt.Errorf("%s: missing argument", name)
 	}
+}
+
+func (interp *Interpreter) evalInkey() (Value, error) {
+	f, ok := interp.input.(*os.File)
+	if !ok {
+		return StrValue(""), nil
+	}
+	fd := int(f.Fd())
+	oldState, err := term.MakeRaw(fd)
+	if err != nil {
+		return StrValue(""), nil
+	}
+	defer term.Restore(fd, oldState)
+
+	// Set non-blocking via syscall
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		return StrValue(""), nil
+	}
+	defer syscall.SetNonblock(fd, false)
+
+	buf := make([]byte, 1)
+	n, _ := f.Read(buf)
+	if n == 0 {
+		return StrValue(""), nil
+	}
+	if buf[0] == 0x03 { // Ctrl+C
+		return Value{}, fmt.Errorf("interrupted")
+	}
+	return StrValue(string(buf[:1])), nil
 }
 
 var builtinFuncs = map[string]bool{
@@ -1606,7 +1638,7 @@ var builtinFuncs = map[string]bool{
 	"INPUT$": true, "INP": true, "POS": true,
 	"OCT$": true, "HEX$": true,
 	"CINT": true, "CSNG": true, "CDBL": true,
-	"EOF": true, "FRE": true, "PEEK": true,
+	"EOF": true, "FRE": true, "PEEK": true, "INKEY$": true,
 	"LOC": true, "LOF": true, "LPOS": true,
 	"CVI": true, "CVS": true, "CVD": true,
 	"MKI$": true, "MKS$": true, "MKD$": true,
