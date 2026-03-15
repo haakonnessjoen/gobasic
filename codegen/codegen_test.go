@@ -1204,6 +1204,90 @@ func TestNative_Power_NegExp(t *testing.T) {
 	}
 }
 
+// --- Software math functions ---
+
+func TestNative_SIN_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT SIN(0)\n")
+	if got != "0\n" {
+		t.Errorf("SIN(0): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_COS_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT COS(0)\n")
+	if got != "1\n" {
+		t.Errorf("COS(0): got %q, want %q", got, "1\n")
+	}
+}
+
+func TestNative_TAN_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT TAN(0)\n")
+	if got != "0\n" {
+		t.Errorf("TAN(0): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_ATN_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT ATN(0)\n")
+	if got != "0\n" {
+		t.Errorf("ATN(0): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_EXP_Zero(t *testing.T) {
+	got := runNative(t, "10 PRINT EXP(0)\n")
+	if got != "1\n" {
+		t.Errorf("EXP(0): got %q, want %q", got, "1\n")
+	}
+}
+
+func TestNative_LOG_One(t *testing.T) {
+	got := runNative(t, "10 PRINT LOG(1)\n")
+	if got != "0\n" {
+		t.Errorf("LOG(1): got %q, want %q", got, "0\n")
+	}
+}
+
+func TestNative_SIN_PiOver2(t *testing.T) {
+	// SIN(pi/2) should be very close to 1. Use ATN(1)*2 for pi/2.
+	got := runNative(t, "10 X = ATN(1) * 2\n20 Y = SIN(X)\n30 IF Y > 0.9999 AND Y < 1.0001 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("SIN(pi/2): got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_EXP_One(t *testing.T) {
+	// EXP(1) ≈ 2.71828
+	got := runNative(t, "10 E = EXP(1)\n20 IF E > 2.718 AND E < 2.719 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("EXP(1): got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_LOG_E(t *testing.T) {
+	// LOG(EXP(1)) should be very close to 1
+	got := runNative(t, "10 X = LOG(EXP(1))\n20 IF X > 0.999 AND X < 1.001 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("LOG(EXP(1)): got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_COS_Pi(t *testing.T) {
+	// COS(pi) should be very close to -1. pi = ATN(1)*4
+	got := runNative(t, "10 P = ATN(1) * 4\n20 C = COS(P)\n30 IF C > -1.001 AND C < -0.999 THEN PRINT \"ok\"\n")
+	if got != "ok\n" {
+		t.Errorf("COS(pi): got %q, want %q", got, "ok\n")
+	}
+}
+
+func TestNative_Power_Fractional(t *testing.T) {
+	// 4^0.5 = 2. This tests the ^ operator's non-integer path using EXP/LOG.
+	got := runNative(t, "10 PRINT 4^0.5\n")
+	if got != "2\n" {
+		t.Errorf("4^0.5: got %q, want %q", got, "2\n")
+	}
+}
+
 // --- addFloat64 dedup test ---
 
 func TestAddFloat64Dedup(t *testing.T) {

@@ -70,6 +70,20 @@ func GenerateDarwinARM64(program *parser.Program, outpath string, heapSize int) 
 	g.powAddr = g.pos()
 	g.emitPowSubroutine()
 
+	// Emit math subroutines
+	g.expAddr = g.pos()
+	g.emitExpSubroutine()
+	g.logAddr = g.pos()
+	g.emitLogSubroutine()
+	g.sinAddr = g.pos()
+	g.emitSinSubroutine()
+	g.cosAddr = g.pos()
+	g.emitCosSubroutine()
+	g.tanAddr = g.pos()
+	g.emitTanSubroutine()
+	g.atnAddr = g.pos()
+	g.emitAtnSubroutine()
+
 	// Patch forward GOTOs
 	for _, patch := range g.patches {
 		target, ok := g.lineAddr[patch.targetLine]
@@ -113,6 +127,18 @@ type basicARM64Gen struct {
 	atofCalls       []int
 	powAddr         int   // instruction index of pow subroutine
 	powCalls        []int
+	sinAddr         int
+	sinCalls        []int
+	cosAddr         int
+	cosCalls        []int
+	tanAddr         int
+	tanCalls        []int
+	atnAddr         int
+	atnCalls        []int
+	expAddr         int
+	expCalls        []int
+	logAddr         int
+	logCalls        []int
 	oomAddr         int   // instruction index of out-of-memory handler
 	oomPatches      []int // instruction indices of B.GT overflow placeholders
 
@@ -221,6 +247,8 @@ var stringBuiltins = map[string]bool{
 var numericBuiltins = map[string]bool{
 	"LEN": true, "ASC": true, "VAL": true, "INSTR": true,
 	"SQR": true, "INT": true, "ABS": true, "SGN": true,
+	"SIN": true, "COS": true, "TAN": true, "ATN": true,
+	"EXP": true, "LOG": true,
 }
 
 func (g *basicARM64Gen) collectConstants(program *parser.Program) {
@@ -1458,6 +1486,54 @@ func (g *basicARM64Gen) compileBuiltinNumeric(e *parser.ArrayAccessExpression, l
 		g.emit(encFmovFromGen(D0, XZR))                // D0 = 0.0 (default)
 		g.emit(encFcsel(D0, D1, D0, COND_MI))          // if negative, D0 = -1
 		g.emit(encFcsel(D0, D2, D0, COND_GT))          // if positive, D0 = 1
+	case "SIN":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: SIN requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.sinCalls = append(g.sinCalls, g.pos())
+		g.emit(0) // BL sin placeholder
+	case "COS":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: COS requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.cosCalls = append(g.cosCalls, g.pos())
+		g.emit(0) // BL cos placeholder
+	case "TAN":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: TAN requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.tanCalls = append(g.tanCalls, g.pos())
+		g.emit(0) // BL tan placeholder
+	case "ATN":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: ATN requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.atnCalls = append(g.atnCalls, g.pos())
+		g.emit(0) // BL atn placeholder
+	case "EXP":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: EXP requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.expCalls = append(g.expCalls, g.pos())
+		g.emit(0) // BL exp placeholder
+	case "LOG":
+		if len(e.Indices) != 1 {
+			fmt.Fprintf(os.Stderr, "codegen: line %d: LOG requires 1 argument\n", lineNum)
+			os.Exit(1)
+		}
+		g.compileExpr(e.Indices[0], lineNum)
+		g.logCalls = append(g.logCalls, g.pos())
+		g.emit(0) // BL log placeholder
 	default:
 		fmt.Fprintf(os.Stderr, "codegen: line %d: unsupported numeric function %s\n", lineNum, e.Name)
 		os.Exit(1)
@@ -1538,6 +1614,36 @@ func (g *basicARM64Gen) writeMachO(outpath string) error {
 	// Patch BL pow calls
 	for _, idx := range g.powCalls {
 		g.code[idx] = encBl(g.powAddr - idx)
+	}
+
+	// Patch BL sin calls
+	for _, idx := range g.sinCalls {
+		g.code[idx] = encBl(g.sinAddr - idx)
+	}
+
+	// Patch BL cos calls
+	for _, idx := range g.cosCalls {
+		g.code[idx] = encBl(g.cosAddr - idx)
+	}
+
+	// Patch BL tan calls
+	for _, idx := range g.tanCalls {
+		g.code[idx] = encBl(g.tanAddr - idx)
+	}
+
+	// Patch BL atn calls
+	for _, idx := range g.atnCalls {
+		g.code[idx] = encBl(g.atnAddr - idx)
+	}
+
+	// Patch BL exp calls
+	for _, idx := range g.expCalls {
+		g.code[idx] = encBl(g.expAddr - idx)
+	}
+
+	// Patch BL log calls
+	for _, idx := range g.logCalls {
+		g.code[idx] = encBl(g.logAddr - idx)
 	}
 
 	// Build binary

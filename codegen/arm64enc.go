@@ -354,6 +354,11 @@ func encFrintm(dd, dn int) uint32 {
 	return 0x1E654000 | uint32(dn&0x1F)<<5 | uint32(dd&0x1F)
 }
 
+// FRINTN Dd, Dn (double round to nearest, ties to even)
+func encFrintn(dd, dn int) uint32 {
+	return 0x1E644000 | uint32(dn&0x1F)<<5 | uint32(dd&0x1F)
+}
+
 // FABS Dd, Dn (double absolute value)
 func encFabs(dd, dn int) uint32 {
 	return 0x1E60C000 | uint32(dn&0x1F)<<5 | uint32(dd&0x1F)

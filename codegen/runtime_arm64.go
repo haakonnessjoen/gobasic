@@ -531,10 +531,21 @@ func (g *basicARM64Gen) emitPowSubroutine() {
 	retBranch2 := g.pos()
 	g.emit(0) // placeholder B .ret
 
-	// .non_integer: placeholder for Task 7 (exp/log path)
+	// .non_integer: compute base^exp via exp(exp * log(base))
 	nonIntAddr := g.pos()
 	g.code[nonIntBranch] = encBcond(COND_NE, nonIntAddr-nonIntBranch)
-	g.emit(encFmovFromGen(D0, XZR)) // D0 = 0.0
+	// Load base from stack → D0
+	g.emit(encLdrFpUoff(D0, SP, 16)) // D0 = base
+	// BL log → D0 = log(base)
+	g.logCalls = append(g.logCalls, g.pos())
+	g.emit(0) // placeholder BL log
+	// Load exponent from stack → D1
+	g.emit(encLdrFpUoff(D1, SP, 24)) // D1 = exponent
+	// D0 = exponent * log(base)
+	g.emit(encFmul(D0, D0, D1))
+	// BL exp → D0 = exp(exponent * log(base))
+	g.expCalls = append(g.expCalls, g.pos())
+	g.emit(0) // placeholder BL exp
 
 	// .ret: epilogue
 	retAddr := g.pos()
@@ -542,4 +553,599 @@ func (g *basicARM64Gen) emitPowSubroutine() {
 	g.code[retBranch2] = encB(retAddr - retBranch2)
 	g.emit(encLdpPost64(X29, X30, SP, 48))
 	g.emit(encRet())
+}
+
+// --- EXP subroutine ---
+// Input: D0 = x. Output: D0 = e^x.
+// Uses range reduction: e^x = 2^n * e^r where n = round(x/ln2), r = x - n*ln2.
+// e^r is computed via 7-term Taylor polynomial.
+// Clobbers D0-D5, X9-X10.
+
+func (g *basicARM64Gen) emitExpSubroutine() {
+	// Prologue
+	g.emit(encStpPre64(X29, X30, SP, -16))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Constants
+	ln2Off := g.addFloat64(0.6931471805599453)      // ln(2)
+	invLn2Off := g.addFloat64(1.4426950408889634)    // 1/ln(2)
+	c2Off := g.addFloat64(0.5)                        // 1/2!
+	c3Off := g.addFloat64(1.0 / 6.0)                  // 1/3!
+	c4Off := g.addFloat64(1.0 / 24.0)                 // 1/4!
+	c5Off := g.addFloat64(1.0 / 120.0)                // 1/5!
+	c6Off := g.addFloat64(1.0 / 720.0)                // 1/6!
+	oneOff := g.addFloat64(1.0)
+	biasBitsOff := g.addFloat64(0.0) // we'll use 0x3FF0000000000000 loaded as int
+	_ = biasBitsOff
+
+	// Range reduction: n = round(x / ln2)
+	g.emit(encLdrFpUoff(D1, X19, uint32(invLn2Off))) // D1 = 1/ln2
+	g.emit(encFmul(D1, D0, D1))                        // D1 = x / ln2
+	g.emit(encFrintn(D1, D1))                           // D1 = round(x/ln2) = n (as double)
+
+	// r = x - n * ln2
+	g.emit(encLdrFpUoff(D2, X19, uint32(ln2Off))) // D2 = ln2
+	g.emit(encFmul(D3, D1, D2))                    // D3 = n * ln2
+	g.emit(encFsub(D0, D0, D3))                    // D0 = r = x - n*ln2
+
+	// Save n (D1) for later; convert to integer for 2^n
+	g.emit(encFcvtzs(X9, D1)) // X9 = n (integer)
+
+	// Clamp n to avoid overflow
+	// if n > 1023: return +Inf
+	// if n < -1022: return 0.0
+	g.emit(encMovz(1, X10, 1023, 0))
+	g.emit(encCmpReg(1, X9, X10))
+	overflowBranch := g.pos()
+	g.emit(0) // B.GT .overflow
+
+	// Check underflow: use MOVN for -1022 (which is ~1021 = 0xFFFFFFFFFFFFFC01)
+	// Actually, let's just load -1022 via subtraction
+	g.emit(encMovz(1, X10, 1022, 0))
+	g.emit(encSubReg(1, X10, XZR, X10)) // X10 = -1022
+	g.emit(encCmpReg(1, X9, X10))
+	underflowBranch := g.pos()
+	g.emit(0) // B.LT .underflow
+
+	// Compute e^r via Horner's method (7-term Taylor):
+	// e^r ≈ 1 + r*(1 + r*(1/2 + r*(1/6 + r*(1/24 + r*(1/120 + r/720)))))
+	// D0 = r at this point
+	// Working from inside out:
+	// D4 = 1/720
+	g.emit(encLdrFpUoff(D4, X19, uint32(c6Off)))
+	// D4 = r * (1/720) = r/720
+	g.emit(encFmul(D4, D0, D4))
+	// D4 = 1/120 + r/720
+	g.emit(encLdrFpUoff(D5, X19, uint32(c5Off)))
+	g.emit(encFadd(D4, D5, D4))
+	// D4 = r * (1/120 + r/720)
+	g.emit(encFmul(D4, D0, D4))
+	// D4 = 1/24 + r*(1/120 + r/720)
+	g.emit(encLdrFpUoff(D5, X19, uint32(c4Off)))
+	g.emit(encFadd(D4, D5, D4))
+	// D4 = r * (1/24 + ...)
+	g.emit(encFmul(D4, D0, D4))
+	// D4 = 1/6 + r*(...)
+	g.emit(encLdrFpUoff(D5, X19, uint32(c3Off)))
+	g.emit(encFadd(D4, D5, D4))
+	// D4 = r * (1/6 + ...)
+	g.emit(encFmul(D4, D0, D4))
+	// D4 = 1/2 + r*(...)
+	g.emit(encLdrFpUoff(D5, X19, uint32(c2Off)))
+	g.emit(encFadd(D4, D5, D4))
+	// D4 = r * (1/2 + ...)
+	g.emit(encFmul(D4, D0, D4))
+	// D4 = 1 + r*(...)
+	g.emit(encLdrFpUoff(D5, X19, uint32(oneOff)))
+	g.emit(encFadd(D4, D5, D4))
+	// D4 = r * (1 + ...)
+	g.emit(encFmul(D4, D0, D4))
+	// D4 = 1 + r*(1 + ...)  = e^r
+	g.emit(encLdrFpUoff(D5, X19, uint32(oneOff)))
+	g.emit(encFadd(D4, D5, D4))
+
+	// Compute 2^n via bit manipulation:
+	// float64(1.0) has bits 0x3FF0000000000000. The exponent field is bits[62:52].
+	// 2^n = reinterpret((1023+n) << 52) as double.
+	// X9 = n (integer), add bias 1023
+	g.emit(encAddImm(1, X9, X9, 0x3FF, 0)) // X9 = n + 1023 (0x3FF = 1023)
+	g.emit(encLsl(1, X9, X9, 52))            // X9 = (n+1023) << 52
+	g.emit(encFmovFromGen(D0, X9))            // D0 = 2^n (as double)
+
+	// Result = 2^n * e^r
+	g.emit(encFmul(D0, D0, D4))
+
+	retBranch1 := g.pos()
+	g.emit(0) // B .ret
+
+	// .overflow: return +Inf (0x7FF0000000000000)
+	overflowAddr := g.pos()
+	g.code[overflowBranch] = encBcond(COND_GT, overflowAddr-overflowBranch)
+	emitMovImm(&g.code, 1, X9, 0x7FF0000000000000)
+	g.emit(encFmovFromGen(D0, X9))
+	retBranch2 := g.pos()
+	g.emit(0) // B .ret
+
+	// .underflow: return 0.0
+	underflowAddr := g.pos()
+	g.code[underflowBranch] = encBcond(COND_LT, underflowAddr-underflowBranch)
+	g.emit(encFmovFromGen(D0, XZR))
+
+	// .ret: epilogue
+	retAddr := g.pos()
+	g.code[retBranch1] = encB(retAddr - retBranch1)
+	g.code[retBranch2] = encB(retAddr - retBranch2)
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+}
+
+// --- LOG subroutine ---
+// Input: D0 = x. Output: D0 = ln(x).
+// Uses bit manipulation to extract exponent and mantissa.
+// log(x) = e*ln(2) + log(m) where m is in [1.0, 2.0).
+// log(m) is computed via polynomial approximation of log(1+t) where t = m-1, t in [0,1).
+// Uses 9-term Taylor series: t - t^2/2 + t^3/3 - t^4/4 + ... + t^9/9
+// Clobbers D0-D5, X9-X10.
+
+func (g *basicARM64Gen) emitLogSubroutine() {
+	// Prologue
+	g.emit(encStpPre64(X29, X30, SP, -16))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Constants
+	ln2Off := g.addFloat64(0.6931471805599453)
+	oneOff := g.addFloat64(1.0)
+	halfOff := g.addFloat64(0.5)
+	c3Off := g.addFloat64(1.0 / 3.0)
+	c4Off := g.addFloat64(0.25)
+	c5Off := g.addFloat64(0.2)
+	c6Off := g.addFloat64(1.0 / 6.0)
+	c7Off := g.addFloat64(1.0 / 7.0)
+	c8Off := g.addFloat64(0.125)
+	c9Off := g.addFloat64(1.0 / 9.0)
+	c10Off := g.addFloat64(0.1)
+	c11Off := g.addFloat64(1.0 / 11.0)
+
+	// Extract exponent and mantissa via bit manipulation
+	// FMOV X9, D0
+	g.emit(encFmovToGen(X9, D0))
+
+	// Extract exponent field: bits[62:52]
+	// X10 = (X9 >> 52) & 0x7FF
+	g.emit(encLsr(1, X10, X9, 52))
+	// AND with 0x7FF (11 bits)
+	g.emit(encMovz(1, X11, 0x7FF, 0))
+	g.emit(encAndReg(1, X10, X10, X11))
+
+	// Subtract bias: X10 = X10 - 1023 = unbiased exponent
+	g.emit(encSubImm(1, X10, X10, 0x3FF, 0)) // 0x3FF = 1023
+
+	// Construct mantissa in [1.0, 2.0):
+	// Clear exponent bits (set to 1023 = 0x3FF for exponent of 0):
+	// X9 = (X9 & 0x000FFFFFFFFFFFFF) | 0x3FF0000000000000
+	// Mask: keep lower 52 bits
+	emitMovImm(&g.code, 1, X11, 0x000FFFFFFFFFFFFF)
+	g.emit(encAndReg(1, X9, X9, X11))
+	// OR with 1.0 exponent bits
+	emitMovImm(&g.code, 1, X11, 0x3FF0000000000000)
+	g.emit(encOrrReg(1, X9, X9, X11))
+	// FMOV D0, X9 → D0 = m in [1.0, 2.0)
+	g.emit(encFmovFromGen(D0, X9))
+
+	// t = m - 1.0
+	g.emit(encLdrFpUoff(D1, X19, uint32(oneOff)))
+	g.emit(encFsub(D0, D0, D1)) // D0 = t = m - 1
+
+	// Compute log(1+t) via Horner form of alternating series:
+	// log(1+t) = t*(1 - t*(1/2 - t*(1/3 - t*(1/4 - t*(1/5 - t*(1/6 - t*(1/7 - t*(1/8 - t*(1/9 - t*(1/10 - t/11))))))))))
+	// Working from inside:
+	// D2 = t (save for later)
+	g.emit(0x1E604000 | uint32(D2) | (uint32(D0) << 5)) // FMOV D2, D0
+
+	// Start with innermost: 1/11
+	g.emit(encLdrFpUoff(D3, X19, uint32(c11Off)))
+	// D3 = t * (1/11)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1/10 - t/11
+	g.emit(encLdrFpUoff(D4, X19, uint32(c10Off)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1/10 - t/11)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1/9 - t*(...)
+	g.emit(encLdrFpUoff(D4, X19, uint32(c9Off)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1/9 - ...)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1/8 - t*(...)
+	g.emit(encLdrFpUoff(D4, X19, uint32(c8Off)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1/8 - ...)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1/7 - t*(...)
+	g.emit(encLdrFpUoff(D4, X19, uint32(c7Off)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1/7 - ...)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1/6 - t*(...)
+	g.emit(encLdrFpUoff(D4, X19, uint32(c6Off)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1/6 - ...)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1/5 - t*(...)
+	g.emit(encLdrFpUoff(D4, X19, uint32(c5Off)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1/5 - ...)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1/4 - t*(...)
+	g.emit(encLdrFpUoff(D4, X19, uint32(c4Off)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1/4 - ...)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1/3 - t*(...)
+	g.emit(encLdrFpUoff(D4, X19, uint32(c3Off)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1/3 - ...)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1/2 - t*(...)
+	g.emit(encLdrFpUoff(D4, X19, uint32(halfOff)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1/2 - ...)
+	g.emit(encFmul(D3, D2, D3))
+	// D3 = 1 - t*(...)
+	g.emit(encLdrFpUoff(D4, X19, uint32(oneOff)))
+	g.emit(encFsub(D3, D4, D3))
+	// D3 = t * (1 - ...) = log(1+t) = log(m)
+	g.emit(encFmul(D3, D2, D3))
+
+	// Result: log(x) = e * ln(2) + log(m)
+	// X10 = e (integer exponent)
+	g.emit(encScvtf(D0, X10))                          // D0 = e (as double)
+	g.emit(encLdrFpUoff(D1, X19, uint32(ln2Off)))      // D1 = ln(2)
+	g.emit(encFmul(D0, D0, D1))                         // D0 = e * ln(2)
+	g.emit(encFadd(D0, D0, D3))                         // D0 = e * ln(2) + log(m)
+
+	// Epilogue
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+}
+
+// --- SIN subroutine ---
+// Input: D0 = x (radians). Output: D0 = sin(x).
+// Range reduces to [-pi, pi] then uses 7-term odd Taylor polynomial.
+// Clobbers D0-D5, X9.
+
+func (g *basicARM64Gen) emitSinSubroutine() {
+	// Prologue
+	g.emit(encStpPre64(X29, X30, SP, -16))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Constants for range reduction
+	twoPiOff := g.addFloat64(6.283185307179586)      // 2*pi
+	invTwoPiOff := g.addFloat64(0.15915494309189535)  // 1/(2*pi)
+	// Taylor coefficients for sin: x*(1 + x^2*(-1/6 + x^2*(1/120 + x^2*(-1/5040 + ...))))
+	sc1Off := g.addFloat64(-1.0 / 6.0)                // -1/3!
+	sc2Off := g.addFloat64(1.0 / 120.0)               // 1/5!
+	sc3Off := g.addFloat64(-1.0 / 5040.0)             // -1/7!
+	sc4Off := g.addFloat64(1.0 / 362880.0)            // 1/9!
+	sc5Off := g.addFloat64(-1.0 / 39916800.0)         // -1/11!
+	sc6Off := g.addFloat64(1.0 / 6227020800.0)        // 1/13!
+	oneOff := g.addFloat64(1.0)
+
+	// Range reduction: n = round(x / (2*pi)), r = x - n * 2*pi
+	g.emit(encLdrFpUoff(D1, X19, uint32(invTwoPiOff)))
+	g.emit(encFmul(D1, D0, D1))      // D1 = x / (2*pi)
+	g.emit(encFrintn(D1, D1))         // D1 = round(x/(2*pi))
+	g.emit(encLdrFpUoff(D2, X19, uint32(twoPiOff)))
+	g.emit(encFmul(D3, D1, D2))       // D3 = n * 2*pi
+	g.emit(encFsub(D0, D0, D3))       // D0 = r = x - n*2*pi
+
+	// Compute sin(r) using Horner's method on r^2
+	// sin(r) = r * (1 + r^2*(c1 + r^2*(c2 + r^2*(c3 + r^2*(c4 + r^2*(c5 + r^2*c6))))))
+	// D1 = r^2
+	g.emit(encFmul(D1, D0, D0))
+
+	// Start from inside: c6
+	g.emit(encLdrFpUoff(D2, X19, uint32(sc6Off)))
+	// D2 = r^2 * c6
+	g.emit(encFmul(D2, D1, D2))
+	// D2 = c5 + r^2*c6
+	g.emit(encLdrFpUoff(D3, X19, uint32(sc5Off)))
+	g.emit(encFadd(D2, D3, D2))
+	// D2 = r^2 * (c5 + ...)
+	g.emit(encFmul(D2, D1, D2))
+	// D2 = c4 + r^2*(...)
+	g.emit(encLdrFpUoff(D3, X19, uint32(sc4Off)))
+	g.emit(encFadd(D2, D3, D2))
+	// D2 = r^2 * (c4 + ...)
+	g.emit(encFmul(D2, D1, D2))
+	// D2 = c3 + ...
+	g.emit(encLdrFpUoff(D3, X19, uint32(sc3Off)))
+	g.emit(encFadd(D2, D3, D2))
+	g.emit(encFmul(D2, D1, D2))
+	// D2 = c2 + ...
+	g.emit(encLdrFpUoff(D3, X19, uint32(sc2Off)))
+	g.emit(encFadd(D2, D3, D2))
+	g.emit(encFmul(D2, D1, D2))
+	// D2 = c1 + ...
+	g.emit(encLdrFpUoff(D3, X19, uint32(sc1Off)))
+	g.emit(encFadd(D2, D3, D2))
+	g.emit(encFmul(D2, D1, D2))
+	// D2 = 1 + r^2*(c1 + ...)
+	g.emit(encLdrFpUoff(D3, X19, uint32(oneOff)))
+	g.emit(encFadd(D2, D3, D2))
+	// result = r * (1 + ...)
+	g.emit(encFmul(D0, D0, D2))
+
+	// Epilogue
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+}
+
+// --- COS subroutine ---
+// Input: D0 = x (radians). Output: D0 = cos(x).
+// Range reduces to [-pi, pi] then uses 7-term even Taylor polynomial.
+// Clobbers D0-D5, X9.
+
+func (g *basicARM64Gen) emitCosSubroutine() {
+	// Prologue
+	g.emit(encStpPre64(X29, X30, SP, -16))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Constants
+	twoPiOff := g.addFloat64(6.283185307179586)
+	invTwoPiOff := g.addFloat64(0.15915494309189535)
+	// Taylor coefficients for cos: 1 + x^2*(-1/2 + x^2*(1/24 + x^2*(-1/720 + ...)))
+	cc1Off := g.addFloat64(-0.5)                       // -1/2!
+	cc2Off := g.addFloat64(1.0 / 24.0)                 // 1/4!
+	cc3Off := g.addFloat64(-1.0 / 720.0)               // -1/6!
+	cc4Off := g.addFloat64(1.0 / 40320.0)              // 1/8!
+	cc5Off := g.addFloat64(-1.0 / 3628800.0)           // -1/10!
+	cc6Off := g.addFloat64(1.0 / 479001600.0)          // 1/12!
+	oneOff := g.addFloat64(1.0)
+
+	// Range reduction
+	g.emit(encLdrFpUoff(D1, X19, uint32(invTwoPiOff)))
+	g.emit(encFmul(D1, D0, D1))
+	g.emit(encFrintn(D1, D1))
+	g.emit(encLdrFpUoff(D2, X19, uint32(twoPiOff)))
+	g.emit(encFmul(D3, D1, D2))
+	g.emit(encFsub(D0, D0, D3)) // D0 = r
+
+	// cos(r) = 1 + r^2*(cc1 + r^2*(cc2 + r^2*(cc3 + r^2*(cc4 + r^2*(cc5 + r^2*cc6)))))
+	// D1 = r^2
+	g.emit(encFmul(D1, D0, D0))
+
+	// Horner from inside
+	g.emit(encLdrFpUoff(D2, X19, uint32(cc6Off)))
+	g.emit(encFmul(D2, D1, D2))
+	g.emit(encLdrFpUoff(D3, X19, uint32(cc5Off)))
+	g.emit(encFadd(D2, D3, D2))
+	g.emit(encFmul(D2, D1, D2))
+	g.emit(encLdrFpUoff(D3, X19, uint32(cc4Off)))
+	g.emit(encFadd(D2, D3, D2))
+	g.emit(encFmul(D2, D1, D2))
+	g.emit(encLdrFpUoff(D3, X19, uint32(cc3Off)))
+	g.emit(encFadd(D2, D3, D2))
+	g.emit(encFmul(D2, D1, D2))
+	g.emit(encLdrFpUoff(D3, X19, uint32(cc2Off)))
+	g.emit(encFadd(D2, D3, D2))
+	g.emit(encFmul(D2, D1, D2))
+	g.emit(encLdrFpUoff(D3, X19, uint32(cc1Off)))
+	g.emit(encFadd(D2, D3, D2))
+	g.emit(encFmul(D2, D1, D2))
+	// D2 = 1 + r^2*(...)
+	g.emit(encLdrFpUoff(D3, X19, uint32(oneOff)))
+	g.emit(encFadd(D0, D3, D2))
+
+	// Epilogue
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+}
+
+// --- TAN subroutine ---
+// Input: D0 = x. Output: D0 = tan(x) = sin(x)/cos(x).
+// Saves original argument, calls SIN, saves result, reloads argument, calls COS, divides.
+// Clobbers D0-D5, X9.
+
+func (g *basicARM64Gen) emitTanSubroutine() {
+	// Prologue: allocate stack space to save argument and sin result
+	g.emit(encStpPre64(X29, X30, SP, -32))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Save original argument
+	g.emit(encStrFpUoff(D0, SP, 16)) // [SP+16] = x
+
+	// Call SIN(x): D0 already has x
+	g.sinCalls = append(g.sinCalls, g.pos())
+	g.emit(0) // placeholder BL sin
+
+	// Save sin result
+	g.emit(encStrFpUoff(D0, SP, 24)) // [SP+24] = sin(x)
+
+	// Reload original argument
+	g.emit(encLdrFpUoff(D0, SP, 16)) // D0 = x
+
+	// Call COS(x)
+	g.cosCalls = append(g.cosCalls, g.pos())
+	g.emit(0) // placeholder BL cos
+
+	// D0 = cos(x), load sin(x) from stack
+	g.emit(encLdrFpUoff(D1, SP, 24)) // D1 = sin(x)
+
+	// D0 = sin(x) / cos(x)
+	g.emit(encFdiv(D0, D1, D0))
+
+	// Epilogue
+	g.emit(encLdpPost64(X29, X30, SP, 32))
+	g.emit(encRet())
+}
+
+// --- ATN subroutine ---
+// Input: D0 = x. Output: D0 = atan(x).
+// Uses 3-range argument reduction:
+//   1. |x| > 1:      atan(x) = sign(x) * (pi/2 - atan(1/|x|))
+//   2. |x| > 0.4142: atan(x) = sign(x) * (pi/4 + atan((|x|-1)/(|x|+1)))
+//   3. |x| <= 0.4142: direct polynomial
+// The polynomial (11-term Taylor) converges well on [0, 0.4142].
+// Clobbers D0-D5, X9.
+
+func (g *basicARM64Gen) emitAtnSubroutine() {
+	// Prologue
+	g.emit(encStpPre64(X29, X30, SP, -16))
+	g.emit(encAddImm(1, X29, SP, 0, 0))
+
+	// Constants
+	oneOff := g.addFloat64(1.0)
+	piOver2Off := g.addFloat64(1.5707963267948966) // pi/2
+	piOver4Off := g.addFloat64(0.7853981633974483) // pi/4
+	threshOff := g.addFloat64(0.4142135623730950)  // tan(pi/8) = sqrt(2)-1
+	c3Off := g.addFloat64(1.0 / 3.0)
+	c5Off := g.addFloat64(1.0 / 5.0)
+	c7Off := g.addFloat64(1.0 / 7.0)
+	c9Off := g.addFloat64(1.0 / 9.0)
+	c11Off := g.addFloat64(1.0 / 11.0)
+	c13Off := g.addFloat64(1.0 / 13.0)
+	c15Off := g.addFloat64(1.0 / 15.0)
+	c17Off := g.addFloat64(1.0 / 17.0)
+	c19Off := g.addFloat64(1.0 / 19.0)
+	c21Off := g.addFloat64(1.0 / 21.0)
+
+	// D5 = original x (save sign)
+	g.emit(0x1E604000 | uint32(D5) | (uint32(D0) << 5)) // FMOV D5, D0
+	g.emit(encFabs(D0, D0))                              // D0 = |x|
+
+	// Check |x| > 1
+	g.emit(encLdrFpUoff(D1, X19, uint32(oneOff)))
+	g.emit(encFcmp(D0, D1))
+	notLargeBranch := g.pos()
+	g.emit(0) // B.LE .not_large
+
+	// Range 1: |x| > 1 → compute atan(1/|x|), result = pi/2 - poly
+	g.emit(encFdiv(D0, D1, D0)) // D0 = 1/|x|, now in (0,1)
+	// Further reduce: if D0 > thresh, apply (x-1)/(x+1) transform
+	g.emit(encLdrFpUoff(D1, X19, uint32(threshOff)))
+	g.emit(encFcmp(D0, D1))
+	largeDirectBranch := g.pos()
+	g.emit(0) // B.LE .large_direct (1/|x| <= thresh, use polynomial directly)
+
+	// 1/|x| > thresh: transform t = (1/|x| - 1)/(1/|x| + 1)
+	g.emit(encLdrFpUoff(D1, X19, uint32(oneOff)))
+	g.emit(encFsub(D2, D0, D1)) // D2 = 1/|x| - 1
+	g.emit(encFadd(D3, D0, D1)) // D3 = 1/|x| + 1
+	g.emit(encFdiv(D0, D2, D3)) // D0 = (1/|x|-1)/(1/|x|+1), in [0, ~0.4142]
+
+	// poly(D0) → D0 = atan of transformed arg
+	g.emitAtnPoly(c3Off, c5Off, c7Off, c9Off, c11Off, c13Off, c15Off, c17Off, c19Off, c21Off, oneOff)
+
+	// result = pi/4 + poly = atan(1/|x|)
+	g.emit(encLdrFpUoff(D1, X19, uint32(piOver4Off)))
+	g.emit(encFadd(D0, D1, D0))
+	// result = pi/2 - atan(1/|x|)
+	g.emit(encLdrFpUoff(D1, X19, uint32(piOver2Off)))
+	g.emit(encFsub(D0, D1, D0))
+	applySign1 := g.pos()
+	g.emit(0) // B .apply_sign
+
+	// .large_direct: 1/|x| <= thresh → polynomial directly, then pi/2 - poly
+	largeDirectAddr := g.pos()
+	g.code[largeDirectBranch] = encBcond(COND_LS, largeDirectAddr-largeDirectBranch)
+
+	g.emitAtnPoly(c3Off, c5Off, c7Off, c9Off, c11Off, c13Off, c15Off, c17Off, c19Off, c21Off, oneOff)
+
+	g.emit(encLdrFpUoff(D1, X19, uint32(piOver2Off)))
+	g.emit(encFsub(D0, D1, D0))
+	applySign2 := g.pos()
+	g.emit(0) // B .apply_sign
+
+	// .not_large: |x| <= 1
+	notLargeAddr := g.pos()
+	g.code[notLargeBranch] = encBcond(COND_LS, notLargeAddr-notLargeBranch)
+
+	// Check |x| > thresh
+	g.emit(encLdrFpUoff(D1, X19, uint32(threshOff)))
+	g.emit(encFcmp(D0, D1))
+	smallDirectBranch := g.pos()
+	g.emit(0) // B.LE .small_direct
+
+	// Range 2: thresh < |x| <= 1 → transform t = (|x|-1)/(|x|+1)
+	g.emit(encLdrFpUoff(D1, X19, uint32(oneOff)))
+	g.emit(encFsub(D2, D0, D1)) // D2 = |x| - 1
+	g.emit(encFadd(D3, D0, D1)) // D3 = |x| + 1
+	g.emit(encFdiv(D0, D2, D3)) // D0 = (|x|-1)/(|x|+1)
+
+	g.emitAtnPoly(c3Off, c5Off, c7Off, c9Off, c11Off, c13Off, c15Off, c17Off, c19Off, c21Off, oneOff)
+
+	// result = pi/4 + poly
+	g.emit(encLdrFpUoff(D1, X19, uint32(piOver4Off)))
+	g.emit(encFadd(D0, D1, D0))
+	applySign3 := g.pos()
+	g.emit(0) // B .apply_sign
+
+	// .small_direct: |x| <= thresh → direct polynomial
+	smallDirectAddr := g.pos()
+	g.code[smallDirectBranch] = encBcond(COND_LS, smallDirectAddr-smallDirectBranch)
+
+	g.emitAtnPoly(c3Off, c5Off, c7Off, c9Off, c11Off, c13Off, c15Off, c17Off, c19Off, c21Off, oneOff)
+
+	// .apply_sign: negate result if original x was negative
+	applySignAddr := g.pos()
+	g.code[applySign1] = encB(applySignAddr - applySign1)
+	g.code[applySign2] = encB(applySignAddr - applySign2)
+	g.code[applySign3] = encB(applySignAddr - applySign3)
+
+	g.emit(encFcmpZero(D5))
+	retBranch := g.pos()
+	g.emit(0) // B.GE .ret
+	g.emit(encFneg(D0, D0))
+
+	// .ret: epilogue
+	retAddr := g.pos()
+	g.code[retBranch] = encBcond(COND_GE, retAddr-retBranch)
+	g.emit(encLdpPost64(X29, X30, SP, 16))
+	g.emit(encRet())
+}
+
+// emitAtnPoly emits a 11-term polynomial evaluation for atan.
+// Input: D0 = t (reduced argument, |t| <= ~0.4142). Output: D0 = atan(t).
+// Uses Horner form: t*(1 - t^2*(1/3 - t^2*(1/5 - ... - t^2/21)))
+// Clobbers D1-D4.
+func (g *basicARM64Gen) emitAtnPoly(c3, c5, c7, c9, c11, c13, c15, c17, c19, c21, one int) {
+	// D2 = t, D3 = t^2
+	g.emit(0x1E604000 | uint32(D2) | (uint32(D0) << 5)) // FMOV D2, D0
+	g.emit(encFmul(D3, D0, D0))                          // D3 = t^2
+
+	// Horner from inside out: start with c21 = 1/21
+	g.emit(encLdrFpUoff(D4, X19, uint32(c21)))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(c19)))
+	g.emit(encFsub(D4, D1, D4))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(c17)))
+	g.emit(encFsub(D4, D1, D4))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(c15)))
+	g.emit(encFsub(D4, D1, D4))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(c13)))
+	g.emit(encFsub(D4, D1, D4))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(c11)))
+	g.emit(encFsub(D4, D1, D4))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(c9)))
+	g.emit(encFsub(D4, D1, D4))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(c7)))
+	g.emit(encFsub(D4, D1, D4))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(c5)))
+	g.emit(encFsub(D4, D1, D4))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(c3)))
+	g.emit(encFsub(D4, D1, D4))
+	g.emit(encFmul(D4, D3, D4))
+	g.emit(encLdrFpUoff(D1, X19, uint32(one)))
+	g.emit(encFsub(D4, D1, D4))
+	// D0 = t * (1 - t^2*(...)) = atan(t)
+	g.emit(encFmul(D0, D2, D4))
 }
